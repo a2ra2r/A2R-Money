@@ -26,13 +26,13 @@ import 'package:image_picker/image_picker.dart';
 import 'package:quick_actions/quick_actions.dart';
 
 const String kAppName = 'A2R Money';
-const String kAppVersion =
-    String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
+const String kAppVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
 const String kPrefsKey = 'a2r_money_data_v1';
 const String kFolder = 'A2R Money';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadThemePref();
   runApp(const A2RMoneyApp());
 }
 
@@ -40,94 +40,162 @@ void main() {
 // زيتي غامق + زمردي + دهبي — مختلف عن A2R Team
 
 class C {
-  static const bg = Color(0xFF041F1E);
-  static const bg2 = Color(0xFF07302E);
-  static const card = Color(0xFF0B3B38);
-  static const card2 = Color(0xFF0F4A46);
-  static const line = Color(0xFF1C5C57);
-  static const emerald = Color(0xFF2DD4A3);
-  static const gold = Color(0xFFF2C14E);
-  static const goldDeep = Color(0xFFC9962B);
-  static const text = Color(0xFFF3F7F5);
-  static const muted = Color(0xFF9CC3BC);
-  static const red = Color(0xFFFF6B6B);
-  static const blue = Color(0xFF67C7F5);
-  static const violet = Color(0xFFB79CFF);
-  static const mine = Color(0xFFFFA45B); // v6: مصروف سجّله التليفون التاني
+  // v23: وضع فاتح بنفس الهوية (تيل + زمردي + دهبي). light بيتظبط من A2RMoneyApp.
+  static bool light = false;
+  static Color _p(int dark, int lite) => Color(light ? lite : dark);
+  static Color get bg => _p(0xFF041F1E, 0xFFF2F8F6);
+  static Color get bg2 => _p(0xFF07302E, 0xFFE3F0EC);
+  static Color get card => _p(0xFF0B3B38, 0xFFFFFFFF);
+  static Color get card2 => _p(0xFF0F4A46, 0xFFE8F3EF);
+  static Color get line => _p(0xFF1C5C57, 0xFFC4DCD6);
+  static Color get emerald => _p(0xFF2DD4A3, 0xFF0B8F6A);
+  static Color get gold => _p(0xFFF2C14E, 0xFFA87A00);
+  static Color get goldDeep => _p(0xFFC9962B, 0xFF7E5A00);
+  static Color get text => _p(0xFFF3F7F5, 0xFF0B2B29);
+  static Color get muted => _p(0xFF9CC3BC, 0xFF4F6E69);
+  static Color get red => _p(0xFFFF6B6B, 0xFFCC3B3B);
+  static Color get blue => _p(0xFF67C7F5, 0xFF1A74A8);
+  static Color get violet => _p(0xFFB79CFF, 0xFF6A4BC9);
+  static Color get mine => _p(0xFFFFA45B, 0xFFBF5F12); // v6: مصروف سجّله التليفون التاني
+  // كارت الرصيد الكبير فوق
+  static List<Color> get hero => light
+      ? const [Color(0xFFD7F0E8), Color(0xFFE9F6F1), Color(0xFFF6EFD9)]
+      : const [Color(0xFF0E5A50), Color(0xFF0A3D3A), Color(0xFF173B2A)];
+  static List<Color> get heroGold => light ? const [Color(0xFFF6EBCB), Color(0xFFFFFFFF)] : const [Color(0xFF3B2A06), Color(0xFF0B3B38)];
+  static Color get onGold => light ? const Color(0xFFFFFFFF) : const Color(0xFF231A00);
+  static Color get shade => light ? Colors.black.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.18);
 }
 
-class A2RMoneyApp extends StatelessWidget {
+// v23: اختيار المظهر — بيتخزن على التليفون ده بس (مش في الداتا/النسخ)
+const String kThemePrefKey = 'a2r_money_theme_mode'; // 'dark' | 'light' | 'system'
+final ValueNotifier<String> themeModePref = ValueNotifier<String>('dark');
+
+Future<void> loadThemePref() async {
+  try {
+    final sp = await SharedPreferences.getInstance();
+    final v = sp.getString(kThemePrefKey) ?? 'dark';
+    themeModePref.value = (v == 'light' || v == 'system') ? v : 'dark';
+  } catch (_) {}
+}
+
+Future<void> saveThemePref(String v) async {
+  themeModePref.value = v;
+  try {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString(kThemePrefKey, v);
+  } catch (_) {}
+}
+
+bool resolveLight(String mode, Brightness platform) => mode == 'light' || (mode == 'system' && platform == Brightness.light);
+
+void _rebuildAll(Element e) {
+  e.markNeedsBuild();
+  e.visitChildren(_rebuildAll);
+}
+
+class A2RMoneyApp extends StatefulWidget {
   const A2RMoneyApp({super.key});
 
   @override
+  State<A2RMoneyApp> createState() => _A2RMoneyAppState();
+}
+
+class _A2RMoneyAppState extends State<A2RMoneyApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    themeModePref.addListener(_apply);
+    C.light = resolveLight(themeModePref.value, WidgetsBinding.instance.platformDispatcher.platformBrightness);
+  }
+
+  @override
+  void dispose() {
+    themeModePref.removeListener(_apply);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => _apply();
+
+  void _apply() {
+    final l = resolveLight(themeModePref.value, WidgetsBinding.instance.platformDispatcher.platformBrightness);
+    if (l == C.light) return;
+    C.light = l;
+    if (!mounted) return;
+    setState(() {});
+    // الألوان مش InheritedWidget، فلازم نعيد بناء كل الشاشات المفتوحة
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final root = WidgetsBinding.instance.rootElement;
+      if (root != null) _rebuildAll(root);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final base = ThemeData(useMaterial3: true, brightness: Brightness.dark);
+    final base = ThemeData(useMaterial3: true, brightness: C.light ? Brightness.light : Brightness.dark);
     return MaterialApp(
       title: kAppName,
       debugShowCheckedModeBanner: false,
       theme: base.copyWith(
         scaffoldBackgroundColor: C.bg,
-        colorScheme: const ColorScheme.dark(
-          primary: C.gold,
-          onPrimary: Color(0xFF231A00),
-          secondary: C.emerald,
-          onSecondary: Color(0xFF00241A),
-          surface: C.card,
-          onSurface: C.text,
-          error: C.red,
-        ),
+        colorScheme: C.light
+            ? ColorScheme.light(
+                primary: C.gold,
+                onPrimary: C.onGold,
+                secondary: C.emerald,
+                onSecondary: Colors.white,
+                surface: C.card,
+                onSurface: C.text,
+                error: C.red,
+              )
+            : ColorScheme.dark(
+                primary: C.gold,
+                onPrimary: C.onGold,
+                secondary: C.emerald,
+                onSecondary: const Color(0xFF00241A),
+                surface: C.card,
+                onSurface: C.text,
+                error: C.red,
+              ),
         appBarTheme: AppBarTheme(
           backgroundColor: C.bg,
           foregroundColor: C.text,
           elevation: 0,
           centerTitle: false,
-          titleTextStyle: base.textTheme.titleLarge?.copyWith(
-              fontSize: 20, fontWeight: FontWeight.w800, color: C.text),
+          titleTextStyle: base.textTheme.titleLarge?.copyWith(fontSize: 20, fontWeight: FontWeight.w800, color: C.text),
         ),
         cardTheme: CardThemeData(
           color: C.card,
           elevation: 0,
           margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: const BorderSide(color: C.line)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: C.line)),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: C.bg2,
-          labelStyle: const TextStyle(color: C.muted),
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: C.line)),
-          enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: C.line)),
-          focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: C.gold, width: 1.6)),
+          labelStyle: TextStyle(color: C.muted),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: C.line)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: C.line)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: C.gold, width: 1.6)),
         ),
         navigationBarTheme: NavigationBarThemeData(
           backgroundColor: C.bg2,
           indicatorColor: C.gold.withValues(alpha: 0.22),
-          labelTextStyle: WidgetStateProperty.all(
-              const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+          labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
         ),
-        snackBarTheme: const SnackBarThemeData(
-            backgroundColor: C.card2,
-            contentTextStyle: TextStyle(color: C.text)),
+        snackBarTheme: SnackBarThemeData(backgroundColor: C.card2, contentTextStyle: TextStyle(color: C.text)),
         dialogTheme: DialogThemeData(
           backgroundColor: C.bg2,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
         ),
-        bottomSheetTheme: const BottomSheetThemeData(
+        bottomSheetTheme: BottomSheetThemeData(
           backgroundColor: C.bg2,
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
         ),
       ),
-      builder: (context, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child!),
+      builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
       home: const RootScreen(),
     );
   }
@@ -136,12 +204,20 @@ class A2RMoneyApp extends StatelessWidget {
 // ==================== أدوات ====================
 
 const List<String> arabicMonths = [
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر'
 ];
-const List<String> arabicWeekdays = [
-  'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت', 'الحد'
-];
+const List<String> arabicWeekdays = ['الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت', 'الحد'];
 
 String two(int n) => n.toString().padLeft(2, '0');
 String isoDate(DateTime d) => '${d.year}-${two(d.month)}-${two(d.day)}';
@@ -155,8 +231,7 @@ String arDateShort(String iso) {
 
 /// عدد أيام الشهر (فبراير ٢٨/٢٩، و٣٠ أو ٣١).
 int daysInMonth(int year, int month) => DateTime(year, month + 1, 0).day;
-DateTime monthFirst(String mk) =>
-    DateTime(int.parse(mk.substring(0, 4)), int.parse(mk.substring(5, 7)), 1);
+DateTime monthFirst(String mk) => DateTime(int.parse(mk.substring(0, 4)), int.parse(mk.substring(5, 7)), 1);
 DateTime monthLast(String mk) {
   final f = monthFirst(mk);
   return DateTime(f.year, f.month, daysInMonth(f.year, f.month));
@@ -172,8 +247,7 @@ String monthLabel(String mk) {
   return '${arabicMonths[f.month - 1]} ${f.year}';
 }
 
-bool inMonth(String iso, String mk) =>
-    iso.length >= 7 && iso.substring(0, 7) == mk;
+bool inMonth(String iso, String mk) => iso.length >= 7 && iso.substring(0, 7) == mk;
 
 /// الفلوس متخزنة بالقروش (int) عشان الحساب ميبقاش فيه كسور غلط.
 String money(int p, {bool sign = false}) {
@@ -181,8 +255,7 @@ String money(int p, {bool sign = false}) {
   final a = p.abs();
   final pounds = a ~/ 100;
   final pi = a % 100;
-  final s = pounds.toString().replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
+  final s = pounds.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
   final body = pi == 0 ? s : '$s.${two(pi)}';
   return '${neg ? '-' : (sign && p > 0 ? '+' : '')}$body';
 }
@@ -194,7 +267,8 @@ String egp(int p, {bool sign = false}) => '${money(p, sign: sign)} جنيه';
 List<(String, int)> noteLines(String raw) {
   final out = <(String, int)>[];
   // الرقم اللي في آخر السطر الأول («2 كيلو طماطم 30» = 30)، وبعدين اللي في أوله
-  final rx = RegExp(r'^\s*(.*?)\s*[-:=]?\s*([0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?)\s*(?:(?:جنيه|جنية|ج)(?=\s|$))?\s*$|^\s*([0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?)\s*(?:(?:جنيه|جنية|ج)(?=\s|$))?\s*[-:=]?\s*(.*?)\s*$');
+  final rx = RegExp(
+      r'^\s*(.*?)\s*[-:=]?\s*([0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?)\s*(?:(?:جنيه|جنية|ج)(?=\s|$))?\s*$|^\s*([0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?)\s*(?:(?:جنيه|جنية|ج)(?=\s|$))?\s*[-:=]?\s*(.*?)\s*$');
   for (final line in raw.split(RegExp(r'[\n\r]+'))) {
     if (line.trim().isEmpty) continue;
     final m = rx.firstMatch(line);
@@ -243,19 +317,11 @@ int? parseMoney(String raw) {
   return (v * 100).round();
 }
 
-String normalizeAr(String s) => s
-    .trim()
-    .toLowerCase()
-    .replaceAll(RegExp('[أإآ]'), 'ا')
-    .replaceAll('ى', 'ي')
-    .replaceAll('ة', 'ه')
-    .replaceAll(RegExp(r'\s+'), ' ');
+String normalizeAr(String s) =>
+    s.trim().toLowerCase().replaceAll(RegExp('[أإآ]'), 'ا').replaceAll('ى', 'ي').replaceAll('ة', 'ه').replaceAll(RegExp(r'\s+'), ' ');
 
 /// تنضيف الكلام اللي بيتكتب بإيد: يشيل المسافات الزيادة (والمسافات الخفية)
-String cleanLabel(String s) => s
-    .replaceAll(RegExp('[\u200e\u200f\u200b\u0640\u00a0]'), ' ')
-    .trim()
-    .replaceAll(RegExp(r'\s+'), ' ');
+String cleanLabel(String s) => s.replaceAll(RegExp('[\u200e\u200f\u200b\u0640\u00a0]'), ' ').trim().replaceAll(RegExp(r'\s+'), ' ');
 
 /// يضيف كلمة للقايمة لو مش موجودة (من غير تكرار: بيتجاهل الهمزات/التاء المربوطة/الياء/المسافات/الكابيتال).
 /// بيرجّع الشكل اللي اتحفظ (لو موجود قبل كده بيرجّع القديم زي ما هو).
@@ -392,14 +458,70 @@ const String kPlaceOther = 'other';
 // ==================== الرقم السري للأرصدة (v6) ====================
 // SHA-256 مكتوب هنا عشان مانضيفش مكتبة جديدة للبيلد.
 const List<int> _k256 = [
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0x428a2f98,
+  0x71374491,
+  0xb5c0fbcf,
+  0xe9b5dba5,
+  0x3956c25b,
+  0x59f111f1,
+  0x923f82a4,
+  0xab1c5ed5,
+  0xd807aa98,
+  0x12835b01,
+  0x243185be,
+  0x550c7dc3,
+  0x72be5d74,
+  0x80deb1fe,
+  0x9bdc06a7,
+  0xc19bf174,
+  0xe49b69c1,
+  0xefbe4786,
+  0x0fc19dc6,
+  0x240ca1cc,
+  0x2de92c6f,
+  0x4a7484aa,
+  0x5cb0a9dc,
+  0x76f988da,
+  0x983e5152,
+  0xa831c66d,
+  0xb00327c8,
+  0xbf597fc7,
+  0xc6e00bf3,
+  0xd5a79147,
+  0x06ca6351,
+  0x14292967,
+  0x27b70a85,
+  0x2e1b2138,
+  0x4d2c6dfc,
+  0x53380d13,
+  0x650a7354,
+  0x766a0abb,
+  0x81c2c92e,
+  0x92722c85,
+  0xa2bfe8a1,
+  0xa81a664b,
+  0xc24b8b70,
+  0xc76c51a3,
+  0xd192e819,
+  0xd6990624,
+  0xf40e3585,
+  0x106aa070,
+  0x19a4c116,
+  0x1e376c08,
+  0x2748774c,
+  0x34b0bcb5,
+  0x391c0cb3,
+  0x4ed8aa4a,
+  0x5b9cca4f,
+  0x682e6ff3,
+  0x748f82ee,
+  0x78a5636f,
+  0x84c87814,
+  0x8cc70208,
+  0x90befffa,
+  0xa4506ceb,
+  0xbef9a3f7,
+  0xc67178f2,
 ];
 
 List<int> sha256Bytes(List<int> data) {
@@ -496,14 +618,8 @@ class Place {
   String kind; // cash | bank | wallet | other
   int opening; // رصيد البداية بالقروش
   bool archived;
-  Place(
-      {required this.id,
-      required this.name,
-      this.kind = kPlaceOther,
-      this.opening = 0,
-      this.archived = false});
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'name': name, 'kind': kind, 'opening': opening, 'archived': archived};
+  Place({required this.id, required this.name, this.kind = kPlaceOther, this.opening = 0, this.archived = false});
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'kind': kind, 'opening': opening, 'archived': archived};
   factory Place.fromJson(Map<String, dynamic> j) => Place(
         id: '${j['id']}',
         name: '${j['name'] ?? ''}',
@@ -519,8 +635,7 @@ class Person {
   bool family; // من أفراد الأسرة (بيظهر في تقرير الأسرة)
   bool child;
   Person({required this.id, required this.name, this.family = true, this.child = false});
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'name': name, 'family': family, 'child': child};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'family': family, 'child': child};
   factory Person.fromJson(Map<String, dynamic> j) => Person(
         id: '${j['id']}',
         name: '${j['name'] ?? ''}',
@@ -537,14 +652,7 @@ class Bill {
   int usual; // المبلغ المعتاد (اختياري، 0 = مفيش)
   bool active;
   String ownerId; // v9: '' = فاتورتي • غير كده = فاتورة شخص (بتتدفع من أمانته)
-  Bill(
-      {required this.id,
-      required this.name,
-      this.kind = 'بيت',
-      this.dueDay = 1,
-      this.usual = 0,
-      this.active = true,
-      this.ownerId = ''});
+  Bill({required this.id, required this.name, this.kind = 'بيت', this.dueDay = 1, this.usual = 0, this.active = true, this.ownerId = ''});
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -612,8 +720,17 @@ class Recurring {
     this.active = true,
   });
   Map<String, dynamic> toJson() => {
-        'id': id, 'name': name, 'type': type, 'group': group, 'category': category, 'placeId': placeId,
-        'personId': personId, 'note': note, 'amount': amount, 'day': day, 'active': active,
+        'id': id,
+        'name': name,
+        'type': type,
+        'group': group,
+        'category': category,
+        'placeId': placeId,
+        'personId': personId,
+        'note': note,
+        'amount': amount,
+        'day': day,
+        'active': active,
       };
   factory Recurring.fromJson(Map<String, dynamic> j) => Recurring(
         id: '${j['id']}',
@@ -658,8 +775,14 @@ class Jamiya {
     this.active = true,
   });
   Map<String, dynamic> toJson() => {
-        'id': id, 'name': name, 'startMonth': startMonth, 'turnMonth': turnMonth,
-        'installment': installment, 'members': members, 'payDay': payDay, 'active': active,
+        'id': id,
+        'name': name,
+        'startMonth': startMonth,
+        'turnMonth': turnMonth,
+        'installment': installment,
+        'members': members,
+        'payDay': payDay,
+        'active': active,
       };
   factory Jamiya.fromJson(Map<String, dynamic> j) => Jamiya(
         id: '${j['id']}',
@@ -691,8 +814,13 @@ class Debt {
     this.active = true,
   });
   Map<String, dynamic> toJson() => {
-        'id': id, 'name': name, 'startMonth': startMonth, 'total': total,
-        'installment': installment, 'dueDay': dueDay, 'active': active,
+        'id': id,
+        'name': name,
+        'startMonth': startMonth,
+        'total': total,
+        'installment': installment,
+        'dueDay': dueDay,
+        'active': active,
       };
   factory Debt.fromJson(Map<String, dynamic> j) => Debt(
         id: '${j['id']}',
@@ -711,6 +839,7 @@ class BudgetState {
   final int limit, spent;
   const BudgetState(this.key, this.limit, this.spent);
   int get pct => limit <= 0 ? 0 : (spent * 100 ~/ limit);
+
   /// 0 = تمام • 80 = قرّب • 100 = خلص/عدّى
   int get level => pct >= 100 ? 100 : (pct >= 80 ? 80 : 0);
 }
@@ -720,6 +849,7 @@ class TrustMonth {
   final int opening, received, paid, returned;
   const TrustMonth(this.opening, this.received, this.paid, this.returned);
   int get closing => opening + received - paid - returned;
+
   /// لو بالسالب: «ليا عنده»
   int get owesMe => closing < 0 ? -closing : 0;
   int get remaining => closing > 0 ? closing : 0;
@@ -837,9 +967,7 @@ class Txn {
         note: '${j['note'] ?? ''}',
         refId: '${j['refId'] ?? ''}',
         createdAt: '${j['createdAt'] ?? ''}',
-        items: (j['items'] is List)
-            ? (j['items'] as List).map(TxnItem.fromJson).whereType<TxnItem>().toList()
-            : null,
+        items: (j['items'] is List) ? (j['items'] as List).map(TxnItem.fromJson).whereType<TxnItem>().toList() : null,
         authorId: '${j['authorId'] ?? ''}',
         authorName: cleanLabel('${j['authorName'] ?? ''}'),
         photo: '${j['photo'] ?? ''}',
@@ -907,24 +1035,18 @@ class ImportedMonth {
         'billNames': billNames,
         'endBalances': endBalances,
       };
-  static Map<String, String> _sm(dynamic m) => m is Map
-      ? m.map((k, v) => MapEntry('$k', '$v'))
-      : <String, String>{};
+  static Map<String, String> _sm(dynamic m) => m is Map ? m.map((k, v) => MapEntry('$k', '$v')) : <String, String>{};
   factory ImportedMonth.fromJson(Map<String, dynamic> j) => ImportedMonth(
         phoneId: '${j['phoneId']}',
         phoneName: '${j['phoneName'] ?? ''}',
         month: '${j['month']}',
         exportedAt: '${j['exportedAt'] ?? ''}',
-        txns: ((j['txns'] as List?) ?? [])
-            .whereType<Map>()
-            .map((e) => Txn.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
+        txns: ((j['txns'] as List?) ?? []).whereType<Map>().map((e) => Txn.fromJson(Map<String, dynamic>.from(e))).toList(),
         placeNames: _sm(j['placeNames']),
         personNames: _sm(j['personNames']),
         billNames: _sm(j['billNames']),
         endBalances: (j['endBalances'] is Map)
-            ? (j['endBalances'] as Map)
-                .map((k, v) => MapEntry('$k', (v as num?)?.toInt() ?? 0))
+            ? (j['endBalances'] as Map).map((k, v) => MapEntry('$k', (v as num?)?.toInt() ?? 0))
             : <String, int>{},
       );
 }
@@ -952,19 +1074,12 @@ class ListsResult {
   final int people, categories, bills, places, missingPlaces, other;
   final String fromName;
   const ListsResult(this.ok, this.error,
-      {this.people = 0,
-      this.categories = 0,
-      this.bills = 0,
-      this.places = 0,
-      this.missingPlaces = 0,
-      this.other = 0,
-      this.fromName = ''});
+      {this.people = 0, this.categories = 0, this.bills = 0, this.places = 0, this.missingPlaces = 0, this.other = 0, this.fromName = ''});
   int get total => people + categories + bills + places + other;
 
   /// «5 أفراد، 12 بند، 3 فواتير…»
   String describe({bool withPlaces = true}) {
-    String n(int c, String one, String two, String many) =>
-        c == 1 ? one : (c == 2 ? two : '$c $many');
+    String n(int c, String one, String two, String many) => c == 1 ? one : (c == 2 ? two : '$c $many');
     final parts = <String>[
       if (people > 0) n(people, 'فرد واحد', 'فردين', 'أفراد'),
       if (categories > 0) n(categories, 'بند واحد', 'بندين', 'بنود'),
@@ -1036,8 +1151,7 @@ class MonthSummary {
     jamPaid += o.jamPaid;
     jamGot += o.jamGot;
     count += o.count;
-    void mrg(Map<String, int> a, Map<String, int> b) =>
-        b.forEach((k, v) => a[k] = (a[k] ?? 0) + v);
+    void mrg(Map<String, int> a, Map<String, int> b) => b.forEach((k, v) => a[k] = (a[k] ?? 0) + v);
     mrg(byGroup, o.byGroup);
     mrg(byCategory, o.byCategory);
     mrg(byPerson, o.byPerson);
@@ -1163,23 +1277,29 @@ class MoneyData {
   int pinLen;
   int pinFails;
   String pinLockUntil;
+
   /// v6: مصروفات سجّلتها انا لتليفون تاني (لسه ماتأكدش إنها وصلت): رقم العملية ← {to, toName, txn}
   Map<String, Map<String, dynamic>> outbox;
+
   /// v6: أرقام المصروفات اللي جاتلي من تليفون تاني واتسجلت عندي (عشان ماتتسجلش مرتين أبدًا)
   List<String> peerSeen;
   // ---------- v9 (كلها اختيارية: النسخ القديمة بتفتح عادي) ----------
   /// ميزانية الشهر لكل بند: «النوع • البند» ← قروش
   Map<String, int> budgets;
+
   /// آخر تنبيه ميزانية اتبعت: «شهر|بند» ← 80 أو 100 (على التليفون ده بس)
   Map<String, int> budgetSent;
   List<Recurring> recurring;
+
   /// المتكرر اللي قلت عليه «مش الشهر ده»: «id|شهر» ← skip (على التليفون ده بس)
   Map<String, String> recurDone;
   List<Goal> goals;
   List<Jamiya> jamiyas;
   List<Debt> debts;
+
   /// الناس اللي بيدّوني فلوس أمانة (أرقام من قايمة الناس) — مفيش أسامي جاهزة
   List<String> trustPeople;
+
   /// آخر الشهر: «شخص|شهر» ← carry (يترحّل) أو back (رجّعته)
   Map<String, String> trustEnd;
   bool remindersOn; // التنبيهات (على التليفون ده بس)
@@ -1248,8 +1368,7 @@ class MoneyData {
         people = people ?? [],
         bills = bills ?? [],
         txns = txns ?? [],
-        categories = categories ??
-            kDefaultCategories.map((k, v) => MapEntry(k, List<String>.from(v))),
+        categories = categories ?? kDefaultCategories.map((k, v) => MapEntry(k, List<String>.from(v))),
         imported = imported ?? {},
         copySeen = copySeen ?? {};
 
@@ -1281,9 +1400,9 @@ class MoneyData {
     final n = cleanLabel('${name ?? ''}');
     if (n.isNotEmpty && n.length <= 60) peerName = n;
   }
+
   bool get hasAnyData =>
-      txns.isNotEmpty || people.isNotEmpty || bills.isNotEmpty || imported.isNotEmpty ||
-      places.any((p) => p.opening != 0);
+      txns.isNotEmpty || people.isNotEmpty || bills.isNotEmpty || imported.isNotEmpty || places.any((p) => p.opening != 0);
 
   Map<String, dynamic> toJson() => {
         'app': kAppName,
@@ -1332,10 +1451,7 @@ class MoneyData {
 
   factory MoneyData.fromJson(Map<String, dynamic> j) {
     List<T> l<T>(String k, T Function(Map<String, dynamic>) f) =>
-        ((j[k] as List?) ?? [])
-            .whereType<Map>()
-            .map((e) => f(Map<String, dynamic>.from(e)))
-            .toList();
+        ((j[k] as List?) ?? []).whereType<Map>().map((e) => f(Map<String, dynamic>.from(e))).toList();
     List<String> sl(String k) {
       final out = <String>[];
       if (j[k] is List) {
@@ -1514,8 +1630,21 @@ class MoneyData {
   /// من غير اللي جاله من تليفونات تانية ومن غير إعدادات الاستلام.
   Map<String, dynamic> snapshotJson() {
     final j = toJson();
-    for (final k in ['imported', 'copySeen', 'syncFolder', 'peers', 'lastPlaceId', 'lastInPlaceId',
-      'pinSalt', 'pinHash', 'pinLen', 'pinFails', 'pinLockUntil', 'outbox', 'peerSeen']) {
+    for (final k in [
+      'imported',
+      'copySeen',
+      'syncFolder',
+      'peers',
+      'lastPlaceId',
+      'lastInPlaceId',
+      'pinSalt',
+      'pinHash',
+      'pinLen',
+      'pinFails',
+      'pinLockUntil',
+      'outbox',
+      'peerSeen'
+    ]) {
       j.remove(k);
     }
     j['phoneName'] = badgeName;
@@ -1585,8 +1714,7 @@ class MoneyData {
       phoneId: pid,
       phoneName: ms.last.phoneName,
       places: [
-        for (final e in placeNames.entries)
-          Place(id: e.key, name: e.value, kind: _guessKind(e.value)),
+        for (final e in placeNames.entries) Place(id: e.key, name: e.value, kind: _guessKind(e.value)),
       ],
       people: [for (final e in personNames.entries) Person(id: e.key, name: e.value)],
       bills: [for (final e in bNames.entries) Bill(id: e.key, name: e.value)],
@@ -1749,12 +1877,10 @@ class MoneyData {
     return d;
   }
 
-  int get totalBalance =>
-      places.fold(0, (s, p) => s + balanceOf(p.id));
+  int get totalBalance => places.fold(0, (s, p) => s + balanceOf(p.id));
 
   /// الرصيد بعد العملية دي (لو اتسجلت/اتعدلت) — للتحذير من السالب
-  int balanceAfter(Txn t, String placeId, {String? replacingId}) =>
-      balanceOf(placeId, excludeTxnId: replacingId) + deltaFor(t, placeId);
+  int balanceAfter(Txn t, String placeId, {String? replacingId}) => balanceOf(placeId, excludeTxnId: replacingId) + deltaFor(t, placeId);
 
   /// الأماكن اللي هتبقى بالسالب بعد العملية دي (تحذير بس، مش منع)
   List<String> negativeWarnings(Txn t, {String? replacingId, bool hideAmounts = false}) {
@@ -1792,12 +1918,11 @@ class MoneyData {
     return txns.length != n;
   }
 
-  List<Txn> monthTxns(String mk) =>
-      txns.where((t) => inMonth(t.date, mk)).toList()
-        ..sort((a, b) {
-          final c = b.date.compareTo(a.date);
-          return c != 0 ? c : b.createdAt.compareTo(a.createdAt);
-        });
+  List<Txn> monthTxns(String mk) => txns.where((t) => inMonth(t.date, mk)).toList()
+    ..sort((a, b) {
+      final c = b.date.compareTo(a.date);
+      return c != 0 ? c : b.createdAt.compareTo(a.createdAt);
+    });
 
   // ---------- السلف ----------
   int advanceRemaining(String personId) {
@@ -1812,15 +1937,11 @@ class MoneyData {
 
   /// كل الناس اللي عليهم أو كان عليهم سلف
   List<Person> get advancePeople {
-    final ids = txns
-        .where((t) => t.type == tAdvance || t.type == tRepay)
-        .map((t) => t.personId)
-        .toSet();
+    final ids = txns.where((t) => t.type == tAdvance || t.type == tRepay).map((t) => t.personId).toSet();
     return people.where((p) => ids.contains(p.id)).toList();
   }
 
-  int get totalAdvancesOut =>
-      advancePeople.fold(0, (s, p) => s + max(0, advanceRemaining(p.id)));
+  int get totalAdvancesOut => advancePeople.fold(0, (s, p) => s + max(0, advanceRemaining(p.id)));
 
   // ---------- الفواتير ----------
   Txn? billPayment(String billId, String mk) {
@@ -1831,8 +1952,7 @@ class MoneyData {
   }
 
   /// دفع فاتورة شهر: بيعمل مصروف «فاتورة» من المكان المختار
-  Txn payBill(Bill b, String mk,
-      {required int amount, required String placeId, String? date, String note = ''}) {
+  Txn payBill(Bill b, String mk, {required int amount, required String placeId, String? date, String note = ''}) {
     final old = billPayment(b.id, mk);
     final t = Txn(
       id: old?.id ?? newId('tx'),
@@ -1988,16 +2108,13 @@ class MoneyData {
   }
 
   // ---------- (D) المتكرر ----------
-  bool recurringDone(Recurring r, String mk) =>
-      recurDone['${r.id}|$mk'] != null || txns.any((t) => t.refId == r.refFor(mk));
+  bool recurringDone(Recurring r, String mk) => recurDone['${r.id}|$mk'] != null || txns.any((t) => t.refId == r.refFor(mk));
 
   /// اللي جه يومه الشهر ده ولسه ماوافقتش عليه (ولا قلت «مش الشهر ده»)
   List<Recurring> recurringDue(DateTime today) {
     final mk = monthKeyOf(today);
     final t0 = DateTime(today.year, today.month, today.day);
-    return recurring
-        .where((r) => r.active && !dayIn(mk, r.day).isAfter(t0) && !recurringDone(r, mk))
-        .toList()
+    return recurring.where((r) => r.active && !dayIn(mk, r.day).isAfter(t0) && !recurringDone(r, mk)).toList()
       ..sort((a, b) => a.day.compareTo(b.day));
   }
 
@@ -2031,14 +2148,12 @@ class MoneyData {
   Debt? debtById(String id) => debts.where((g) => g.id == id).firstOrNull;
 
   // ---------- (F) الجمعية ----------
-  Txn? jamPayment(String jamId, String mk) =>
-      txns.where((t) => t.type == tJamPay && t.refId == jamId && t.billMonth == mk).firstOrNull;
+  Txn? jamPayment(String jamId, String mk) => txns.where((t) => t.type == tJamPay && t.refId == jamId && t.billMonth == mk).firstOrNull;
   int jamPaidCount(String jamId) => txns.where((t) => t.type == tJamPay && t.refId == jamId).map((t) => t.billMonth).toSet().length;
   Txn? jamPayout(String jamId) => txns.where((t) => t.type == tJamGet && t.refId == jamId).firstOrNull;
 
   // ---------- (G) الأقساط والديون عليا ----------
-  int debtPaid(String debtId) =>
-      txns.where((t) => t.type == tExpense && t.billId == debtId).fold(0, (s, t) => s + t.amount);
+  int debtPaid(String debtId) => txns.where((t) => t.type == tExpense && t.billId == debtId).fold(0, (s, t) => s + t.amount);
   int debtRemaining(Debt x) => max(0, x.total - debtPaid(x.id));
   int debtMonthsLeft(Debt x) {
     final r = debtRemaining(x);
@@ -2069,8 +2184,10 @@ class MoneyData {
 
   // ---------- (J) فلوس أمانة / فواتير لغيري ----------
   bool isTrustPerson(String pid) => trustPeople.contains(pid);
-  List<Person> get trustPersons =>
-      [for (final id in trustPeople) if (personById(id) != null) personById(id)!];
+  List<Person> get trustPersons => [
+        for (final id in trustPeople)
+          if (personById(id) != null) personById(id)!
+      ];
 
   /// اسم من القايمة أو اسم جديد (بيتحفظ كاختيار) ← يبقى من ناس الأمانة
   Person? addTrustPerson(String name) {
@@ -2126,8 +2243,7 @@ class MoneyData {
   List<Bill> trustBills(String pid) =>
       bills.where((b) => b.active && b.ownerId == pid).toList()..sort((a, b) => a.dueDay.compareTo(b.dueDay));
   List<Bill> trustBillsLeft(String pid, String mk) => trustBills(pid).where((b) => billPayment(b.id, mk) == null).toList();
-  List<Txn> trustTxns(String pid, String mk) =>
-      monthTxns(mk).where((t) => t.personId == pid && trustDelta(t) != 0).toList();
+  List<Txn> trustTxns(String pid, String mk) => monthTxns(mk).where((t) => t.personId == pid && trustDelta(t) != 0).toList();
 
   /// شهر خلص وفاضل معايا من فلوسه ولسه ماقررتش (ترحّله ولا ترجّعه)
   bool trustNeedsEndChoice(String pid, String mk, DateTime today) =>
@@ -2180,16 +2296,13 @@ class MoneyData {
   }
 
   // ---------- الملخص ----------
-  MonthSummary ownSummary(String mk) =>
-      summarize(txns, mk, personName: personName, placeName: placeName);
+  MonthSummary ownSummary(String mk) => summarize(txns, mk, personName: personName, placeName: placeName);
 
   MonthSummary importedSummary(ImportedMonth m) => summarize(m.txns, m.month,
-      personName: (id) => m.personNames[id] ?? (id.isEmpty ? '' : 'شخص'),
-      placeName: (id) => m.placeNames[id] ?? 'مكان');
+      personName: (id) => m.personNames[id] ?? (id.isEmpty ? '' : 'شخص'), placeName: (id) => m.placeNames[id] ?? 'مكان');
 
   List<ImportedMonth> importedFor(String mk) =>
-      imported.values.where((m) => m.month == mk).toList()
-        ..sort((a, b) => a.phoneName.compareTo(b.phoneName));
+      imported.values.where((m) => m.month == mk).toList()..sort((a, b) => a.phoneName.compareTo(b.phoneName));
 
   MonthSummary combinedSummary(String mk) {
     final s = ownSummary(mk);
@@ -2311,8 +2424,7 @@ class MoneyData {
         ],
         'categories': {for (final e in categories.entries) e.key: List<String>.from(e.value)},
         'bills': [
-          for (final b in bills)
-            {'name': b.name, 'kind': b.kind, 'dueDay': b.dueDay, 'usual': b.usual, 'active': b.active}
+          for (final b in bills) {'name': b.name, 'kind': b.kind, 'dueDay': b.dueDay, 'usual': b.usual, 'active': b.active}
         ],
         'billNames': List<String>.from(billNames),
         'sources': List<String>.from(sources),
@@ -2340,11 +2452,8 @@ class MoneyData {
     // المعاينة بتشتغل على نسخة، عشان الحساب يبقى هو هو اللي هيحصل فعلاً
     final t = apply ? this : MoneyData.fromJson(jsonDecode(jsonEncode(toJson())) as Map<String, dynamic>);
     const cap = 1000;
-    List<Map<String, dynamic>> maps(String k) => ((j[k] is List) ? j[k] as List : const [])
-        .whereType<Map>()
-        .take(cap)
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
+    List<Map<String, dynamic>> maps(String k) =>
+        ((j[k] is List) ? j[k] as List : const []).whereType<Map>().take(cap).map((e) => Map<String, dynamic>.from(e)).toList();
     List<String> strs(dynamic v) =>
         ((v is List) ? v : const []).take(cap).map((e) => cleanLabel('$e')).where((e) => e.isNotEmpty && e.length <= 80).toList();
     int addAll(List<String> target, List<String> items) {
@@ -2423,7 +2532,10 @@ class MoneyData {
   // ---------- نسخة كاملة (أي وقت، من أي تليفون للتاني) ----------
   /// شهور التليفون ده اللي فيها عمليات
   List<String> ownMonths() {
-    final m = <String>{for (final t in txns) if (t.date.length >= 7) t.date.substring(0, 7)};
+    final m = <String>{
+      for (final t in txns)
+        if (t.date.length >= 7) t.date.substring(0, 7)
+    };
     return m.toList()..sort();
   }
 
@@ -2443,7 +2555,10 @@ class MoneyData {
       // v4: صورة كاملة عشان التليفون التاني يقدر يتفرج على أرصدتك وعملياتك
       'snapshot': snapshotJson(),
       // v6: مصروفات سجّلتها للتليفون التاني (بتتبعت لحد ما يأكد إنها وصلت؛ هو بيمنع التكرار)
-      if (outbox.isNotEmpty) 'forPeers': [for (final e in outbox.entries) {'id': e.key, 'to': e.value['to'], 'txn': e.value['txn']}],
+      if (outbox.isNotEmpty)
+        'forPeers': [
+          for (final e in outbox.entries) {'id': e.key, 'to': e.value['to'], 'txn': e.value['txn']}
+        ],
     };
   }
 
@@ -2455,6 +2570,65 @@ class MoneyData {
     }
     final c = copySeen[fromPhoneId] ?? '';
     return c.compareTo(best) > 0 ? c : best;
+  }
+
+  /// v23: النسخة دي أقدم من اللي عندي من نفس التليفون؟ (لو أخدتها هترجّع شهوره لورا)
+  bool isOlderThanHeld(Map<String, dynamic> j) {
+    final pid = '${j['phoneId'] ?? ''}';
+    if (pid.isEmpty || pid == phoneId) return false;
+    final at = '${j['exportedAt'] ?? ''}';
+    if (at.isEmpty) return false;
+    if (j['type'] == 'month') {
+      final old = imported['$pid|${j['month']}'];
+      return old != null && old.exportedAt.isNotEmpty && at.compareTo(old.exportedAt) < 0;
+    }
+    final held = lastCopyAt(pid);
+    return held.isNotEmpty && at.compareTo(held) < 0;
+  }
+
+  /// v23: كل التليفونات التانية اللي جالي منها حاجة
+  Set<String> get knownPeerIds => {
+        ...peers.keys,
+        ...copySeen.keys,
+        for (final m in imported.values) m.phoneId,
+      }..remove(phoneId);
+
+  /// v23: النسخة الاحتياطية دي بتاعة مين؟ same = التليفون ده • other = التليفون التاني (معروف) • unknown = رقم تاني (غالبًا نفس التليفون قبل ما يتمسح التطبيق)
+  String backupOwnerOf(Map<String, dynamic> j) {
+    final pid = '${j['phoneId'] ?? ''}';
+    if (pid.isEmpty || pid == phoneId) return 'same';
+    if (knownPeerIds.contains(pid)) return 'other';
+    return 'unknown';
+  }
+
+  /// v23: آخر نسخة من التليفون التاني: (الاسم، الوقت) — أحدث واحد لو أكتر من تليفون
+  (String, String)? latestPeerCopy() {
+    String bestPid = '', bestAt = '';
+    for (final pid in knownPeerIds) {
+      final at = lastCopyAt(pid);
+      if (at.compareTo(bestAt) > 0) {
+        bestAt = at;
+        bestPid = pid;
+      }
+    }
+    if (bestAt.isEmpty) return null;
+    var name = '${peers[bestPid]?['name'] ?? ''}';
+    if (name.isEmpty) {
+      for (final m in imported.values) {
+        if (m.phoneId == bestPid && m.phoneName.isNotEmpty) name = m.phoneName;
+      }
+    }
+    return (name.isEmpty ? otherName : name, bestAt);
+  }
+
+  /// v23: «آخر نسخة من «X» من 5 أيام»
+  String peerCopyAgeLine(DateTime now) {
+    final r = latestPeerCopy();
+    if (r == null) return 'لسه مجاتش أي نسخة من $otherName';
+    final w = DateTime.tryParse(r.$2)?.toLocal();
+    if (w == null) return 'آخر نسخة من «${r.$1}»: ${fmtStamp(r.$2)}';
+    final n = daysBetweenIso(isoDate(w), isoDate(now));
+    return 'آخر نسخة من «${r.$1}» ${agoDaysText(n)}';
   }
 
   /// استلام نسخة: بتبدّل اللي جه قبل كده من نفس التليفون (نفس الشهر — أو كل الشهور لو النسخة كاملة).
@@ -2736,6 +2910,7 @@ int colLettersToIndex(String cellRef) {
   }
   return res;
 }
+
 List<int> tidyExcelPackageXlsx(List<int> bytes) {
   try {
     final input = ZipDecoder().decodeBytes(bytes);
@@ -2759,8 +2934,7 @@ List<int> tidyExcelPackageXlsx(List<int> bytes) {
     for (final n in files.keys.toList()) {
       if (!RegExp(r'^xl/worksheets/sheet\d+\.xml$').hasMatch(n)) continue;
       var sheet = txt(n)!;
-      final relName =
-          'xl/worksheets/_rels/${n.split('/').last}.rels';
+      final relName = 'xl/worksheets/_rels/${n.split('/').last}.rels';
       final rels = txt(relName);
       if (rels != null && emptyDrawings.isNotEmpty) {
         var newRels = rels;
@@ -2799,14 +2973,12 @@ List<int> tidyExcelPackageXlsx(List<int> bytes) {
     }
     for (final d in emptyDrawings) {
       files.remove('xl/$d');
-      ct = ct.replaceAll(
-          RegExp('<Override [^>]*PartName="/xl/$d"[^>]*/>'), '');
+      ct = ct.replaceAll(RegExp('<Override [^>]*PartName="/xl/$d"[^>]*/>'), '');
     }
     // 3) أبعاد نافذة الملف (bookViews) زي ملفات Excel العادية
     final wb = txt('xl/workbook.xml');
     if (wb != null && !wb.contains('<bookViews')) {
-      put('xl/workbook.xml',
-          wb.replaceFirst('<sheets>', '<bookViews><workbookView activeTab="0"/></bookViews><sheets>'));
+      put('xl/workbook.xml', wb.replaceFirst('<sheets>', '<bookViews><workbookView activeTab="0"/></bookViews><sheets>'));
     }
     // \r بعد سطر <?xml ...?> في ورقة الشيت (من مكتبة excel) ← سطر عادي.
     // ملفات Excel الأصلية (القوالب، فيها docProps) بتفضل زي ما هي بالظبط.
@@ -2822,20 +2994,22 @@ List<int> tidyExcelPackageXlsx(List<int> bytes) {
     // 4) بيانات الملف
     if (!files.containsKey('docProps/app.xml')) {
       final now = DateTime.now().toUtc().toIso8601String().split('.').first;
-      put('docProps/app.xml',
+      put(
+          'docProps/app.xml',
           '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-          '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
-          'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
-          '<Application>Microsoft Excel</Application></Properties>');
-      put('docProps/core.xml',
+              '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
+              'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+              '<Application>Microsoft Excel</Application></Properties>');
+      put(
+          'docProps/core.xml',
           '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-          '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-          'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
-          'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-          '<dc:creator>A2R Money</dc:creator>'
-          '<dcterms:created xsi:type="dcterms:W3CDTF">${now}Z</dcterms:created>'
-          '<dcterms:modified xsi:type="dcterms:W3CDTF">${now}Z</dcterms:modified>'
-          '</cp:coreProperties>');
+              '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+              'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
+              'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+              '<dc:creator>A2R Money</dc:creator>'
+              '<dcterms:created xsi:type="dcterms:W3CDTF">${now}Z</dcterms:created>'
+              '<dcterms:modified xsi:type="dcterms:W3CDTF">${now}Z</dcterms:modified>'
+              '</cp:coreProperties>');
       ct = ct.replaceFirst(
           '</Types>',
           '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
@@ -2915,12 +3089,10 @@ List<int>? buildMonthExcel(MoneyData d, String mk) {
     for (final m in d.importedFor(mk)) [m.phoneName, pounds(d.importedSummary(m).totalSpend)],
     ['', ''],
     ['حسب النوع', ''],
-    for (final e in (all.byGroup.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
-      [e.key, pounds(e.value)],
+    for (final e in (all.byGroup.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))) [e.key, pounds(e.value)],
     ['', ''],
     ['حسب البند', ''],
-    for (final e in (all.byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
-      [e.key, pounds(e.value)],
+    for (final e in (all.byCategory.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))) [e.key, pounds(e.value)],
   ];
   rows('الملخص', sum);
 
@@ -2954,8 +3126,7 @@ List<int>? buildMonthExcel(MoneyData d, String mk) {
 
   rows('الأسرة', [
     ['الفرد', 'صرف الشهر (جنيه)'],
-    for (final e in (all.byPerson.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
-      [e.key, pounds(e.value)],
+    for (final e in (all.byPerson.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))) [e.key, pounds(e.value)],
   ]);
   rows('السلف', [
     ['الشخص', 'الباقي عليه (جنيه) — التليفون ده'],
@@ -2981,7 +3152,12 @@ List<int>? buildMonthExcel(MoneyData d, String mk) {
         [tm.owesMe > 0 ? 'ليا عنده' : 'الباقي معايا', pounds(tm.owesMe > 0 ? tm.owesMe : tm.remaining), '', ''],
         ['التاريخ', 'العملية', 'المبلغ (جنيه)', 'المكان'],
         for (final t in d.trustTxns(p.id, mk).reversed)
-          [t.date, t.type == tTrustPay ? 'فاتورة ${t.category}' : (kTypeLabels[t.type] ?? t.type), pounds(t.amount), d.placeName(t.placeId)],
+          [
+            t.date,
+            t.type == tTrustPay ? 'فاتورة ${t.category}' : (kTypeLabels[t.type] ?? t.type),
+            pounds(t.amount),
+            d.placeName(t.placeId)
+          ],
         for (final b in d.trustBillsLeft(p.id, mk)) [isoDate(b.dueIn(mk)), 'لسه: ${b.name}', pounds(b.usual), ''],
         ['', '', '', ''],
       ]);
@@ -2991,7 +3167,8 @@ List<int>? buildMonthExcel(MoneyData d, String mk) {
   if (d.debts.isNotEmpty || d.jamiyas.isNotEmpty || d.goals.isNotEmpty || d.budgets.isNotEmpty) {
     rows('الخطط', [
       ['البند', 'تفاصيل', 'المبلغ (جنيه)'],
-      for (final x in d.debts) ['قسط: ${x.name}', 'فاضل ${d.debtMonthsLeft(x)} شهر • القسط ${money(x.installment)}', pounds(d.debtRemaining(x))],
+      for (final x in d.debts)
+        ['قسط: ${x.name}', 'فاضل ${d.debtMonthsLeft(x)} شهر • القسط ${money(x.installment)}', pounds(d.debtRemaining(x))],
       for (final x in d.jamiyas)
         ['جمعية: ${x.name}', 'دفعت ${d.jamPaidCount(x.id)} من ${x.members} • دوري ${monthLabel(x.turnMonth)}', pounds(x.payout)],
       for (final g in d.goals) ['تحويش: ${g.name}', g.target > 0 ? 'الهدف ${money(g.target)}' : '', pounds(d.goalSaved(g.id))],
@@ -3146,6 +3323,17 @@ Future<List<FoundFile>> listBackups() async {
   final seen = <String>{};
   Future<void> consider(File f, String kind) async {
     if (!seen.add(f.path)) return;
+    // v23: النسخة الكاملة بالصور
+    if (f.path.endsWith('.zip')) {
+      try {
+        final j = fullBackupJson(await f.readAsBytes());
+        if (j == null) return;
+        final when = DateTime.tryParse('${j['savedAt'] ?? ''}') ?? await f.lastModified();
+        final n = (j['txns'] as List?)?.length ?? 0;
+        out.add(FoundFile(f, when, 'كاملة بالصور • ${arDate(when)} ${two(when.hour)}:${two(when.minute)} • $n عملية', j));
+      } catch (_) {}
+      return;
+    }
     final j = await _readJson(f);
     if (j == null || j['app'] != kAppName || j['places'] is! List || j['type'] != null) return;
     final when = DateTime.tryParse('${j['savedAt'] ?? ''}') ?? await f.lastModified();
@@ -3163,6 +3351,8 @@ Future<List<FoundFile>> listBackups() async {
         if (e is File && e.path.endsWith('.json')) {
           final n = e.uri.pathSegments.last;
           await consider(e, n.startsWith(kBeforeRestorePrefix) ? 'قبل الاسترجاع' : 'تلقائي');
+        } else if (e is File && e.path.endsWith('.zip') && e.uri.pathSegments.last.startsWith(kFullBackupPrefix)) {
+          await consider(e, 'كاملة');
         }
       }
     }
@@ -3174,6 +3364,10 @@ Future<List<FoundFile>> listBackups() async {
       await for (final e in d.list()) {
         if (e is! File) continue;
         final n = e.uri.pathSegments.last;
+        if (n.startsWith(kFullBackupPrefix) && n.endsWith('.zip')) {
+          await consider(e, 'كاملة ($n)');
+          continue;
+        }
         if (!n.endsWith('.json') || !n.startsWith('A2R_Money') || n.startsWith(kMonthFilePrefix)) continue;
         await consider(e, 'ملف ($n)');
       }
@@ -3210,14 +3404,13 @@ Future<List<FoundFile>> listMonthFiles(String ownPhoneId) async {
           for (final m in ms) {
             if (m is Map) cnt += (m['txns'] as List?)?.length ?? 0;
           }
-          out.add(FoundFile(e, when,
-              '${j['phoneName']} • نسخة ${j['scope'] == 'all' ? 'كل الشهور' : monthLabel('${j['scope']}')} • $cnt عملية', j));
+          out.add(FoundFile(
+              e, when, '${j['phoneName']} • نسخة ${j['scope'] == 'all' ? 'كل الشهور' : monthLabel('${j['scope']}')} • $cnt عملية', j));
           continue;
         }
         final mk = '${j['month']}';
         final cnt = (j['txns'] as List?)?.length ?? 0;
-        out.add(FoundFile(e, when,
-            '${j['phoneName']} • ${RegExp(r'^\d{4}-\d{2}$').hasMatch(mk) ? monthLabel(mk) : mk} • $cnt عملية', j));
+        out.add(FoundFile(e, when, '${j['phoneName']} • ${RegExp(r'^\d{4}-\d{2}$').hasMatch(mk) ? monthLabel(mk) : mk} • $cnt عملية', j));
       }
     } catch (_) {}
   }
@@ -3344,7 +3537,7 @@ class _FolderPickerScreenState extends State<FolderPickerScreen> {
       return Scaffold(
         appBar: AppBar(title: Text(atRoot ? 'ذاكرة الموبايل' : nameOf(b))),
         body: ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 100), children: [
-          Text(b, style: const TextStyle(color: C.muted, fontSize: 11.5), textDirection: TextDirection.ltr),
+          Text(b, style: TextStyle(color: C.muted, fontSize: 11.5), textDirection: TextDirection.ltr),
           const SizedBox(height: 6),
           if (!atRoot)
             ListTile(
@@ -3352,10 +3545,10 @@ class _FolderPickerScreenState extends State<FolderPickerScreen> {
               title: const Text('رجوع لفوق'),
               onTap: () => open(b.substring(0, b.lastIndexOf('/'))),
             ),
-          if (subs.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('مفيش فولدرات جوه ده', style: TextStyle(color: C.muted))),
+          if (subs.isEmpty) Padding(padding: EdgeInsets.all(16), child: Text('مفيش فولدرات جوه ده', style: TextStyle(color: C.muted))),
           for (final d in subs)
             ListTile(
-              leading: const Icon(Icons.folder_rounded, color: C.gold),
+              leading: Icon(Icons.folder_rounded, color: C.gold),
               title: Text(nameOf(d.path), textDirection: TextDirection.ltr, textAlign: TextAlign.start),
               onTap: () => open(d.path),
             ),
@@ -3376,7 +3569,8 @@ class _FolderPickerScreenState extends State<FolderPickerScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('فولدر الاستلام')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
-        const Text('اختار الفولدر اللي بتنزل فيه الملفات اللي جاية من التليفون التاني. بيتحفظ مرة واحدة، '
+        Text(
+            'اختار الفولدر اللي بتنزل فيه الملفات اللي جاية من التليفون التاني. بيتحفظ مرة واحدة، '
             'وبعد كده زرار «تحديث» بياخد أحدث نسخة منه لوحده. (لازم تفتح الملف في شات واتساب مرة عشان يتنزل)',
             style: TextStyle(color: C.muted, fontSize: 12.5)),
         const SizedBox(height: 10),
@@ -3400,8 +3594,8 @@ class _FolderPickerScreenState extends State<FolderPickerScreen> {
                           : counts[c[0]] == 0
                               ? 'موجود • لسه مفيش ملفات A2R Money'
                               : 'موجود • فيه ${counts[c[0]]} ملف A2R Money',
-                  style: const TextStyle(color: C.muted, fontSize: 12)),
-              trailing: widget.current == c[0] ? const Icon(Icons.check_circle_rounded, color: C.gold) : null,
+                  style: TextStyle(color: C.muted, fontSize: 12)),
+              trailing: widget.current == c[0] ? Icon(Icons.check_circle_rounded, color: C.gold) : null,
               onTap: () => Navigator.pop(context, c[0]),
             ),
           ),
@@ -3414,7 +3608,7 @@ class _FolderPickerScreenState extends State<FolderPickerScreen> {
         ),
         if (widget.current.isNotEmpty && !choices.any((c) => c[0] == widget.current)) ...[
           const SizedBox(height: 10),
-          Text('الفولدر الحالي: ${widget.current}', style: const TextStyle(color: C.muted, fontSize: 12), textDirection: TextDirection.ltr),
+          Text('الفولدر الحالي: ${widget.current}', style: TextStyle(color: C.muted, fontSize: 12), textDirection: TextDirection.ltr),
         ],
       ]),
     );
@@ -3450,7 +3644,9 @@ Future<List<FoundFile>> listListsFiles(MoneyData d) async {
           }
         }
         final nb = (j['bills'] as List?)?.length ?? 0;
-        out.add(FoundFile(e, when,
+        out.add(FoundFile(
+            e,
+            when,
             '${j['phoneName'] ?? 'تليفون تاني'} • ${arDateShort(isoDate(when))} ${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')} • $np فرد • $nc بند • $nb فاتورة',
             j));
       }
@@ -3496,10 +3692,10 @@ Future<bool> receiveListsFlow(BuildContext context, MoneyData d) async {
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('ملفات القوايم', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const Text('من واتساب و Download — افتح الملف في الشات مرة الأول عشان يتنزل', style: TextStyle(color: C.muted, fontSize: 12)),
+          Text('من واتساب و Download — افتح الملف في الشات مرة الأول عشان يتنزل', style: TextStyle(color: C.muted, fontSize: 12)),
           const SizedBox(height: 10),
           if (files.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(16),
               child: Text('مفيش ملفات قوايم. على التليفون التاني: الإعدادات ← «ابعت القوايم لتليفون تاني» وابعته على واتساب.',
                   style: TextStyle(color: C.muted)),
@@ -3508,7 +3704,7 @@ Future<bool> receiveListsFlow(BuildContext context, MoneyData d) async {
             child: ListView(shrinkWrap: true, children: [
               for (final f in files)
                 ListTile(
-                  leading: const Icon(Icons.playlist_add_check_rounded, color: C.emerald),
+                  leading: Icon(Icons.playlist_add_check_rounded, color: C.emerald),
                   title: Text(f.label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
                   onTap: () => Navigator.pop(c, f),
                 ),
@@ -3535,7 +3731,7 @@ Future<bool> receiveListsFlow(BuildContext context, MoneyData d) async {
       builder: (c, set) => AlertDialog(
         title: const Text('تضيف القوايم دي؟', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('من «${preview.fromName}»', style: const TextStyle(color: C.muted, fontSize: 12.5)),
+          Text('من «${preview.fromName}»', style: TextStyle(color: C.muted, fontSize: 12.5)),
           const SizedBox(height: 8),
           Text('هيتضاف: ${preview.describe(withPlaces: addPlaces)}', style: const TextStyle(fontWeight: FontWeight.w700)),
           if (preview.missingPlaces > 0)
@@ -3546,7 +3742,7 @@ Future<bool> receiveListsFlow(BuildContext context, MoneyData d) async {
               title: Text('ضيف الأماكن كمان (${preview.missingPlaces}) برصيد صفر', style: const TextStyle(fontSize: 13.5)),
             ),
           const SizedBox(height: 6),
-          const Text('بيتضاف الناقص بس — مفيش حاجة عندك هتتمسح أو تتغير، والأرصدة والعمليات زي ما هي.',
+          Text('بيتضاف الناقص بس — مفيش حاجة عندك هتتمسح أو تتغير، والأرصدة والعمليات زي ما هي.',
               style: TextStyle(color: C.muted, fontSize: 12)),
         ]),
         actions: [
@@ -3565,7 +3761,6 @@ Future<bool> receiveListsFlow(BuildContext context, MoneyData d) async {
   toast(context, r.total == 0 ? 'مفيش حاجة جديدة' : 'اتضاف: ${r.describe()}');
   return r.total > 0;
 }
-
 
 /// ملفات التحويل اللي جاية من الأساسي (واتساب / Download / فولدر التطبيق)
 Future<List<FoundFile>> listTransferFiles(MoneyData d) async {
@@ -3593,8 +3788,7 @@ Future<List<FoundFile>> listTransferFiles(MoneyData d) async {
         final when = DateTime.tryParse('${j['createdAt'] ?? ''}') ?? await e.lastModified();
         final amt = (j['amount'] as num?)?.toInt() ?? 0;
         final done = d.hasReceivedTransfer(id);
-        out.add(FoundFile(e, when,
-            '${balanceGuard.text(amt)} • ${arDateShort('${j['date']}')}${done ? ' • اتسجل قبل كده' : ''}', j));
+        out.add(FoundFile(e, when, '${balanceGuard.text(amt)} • ${arDateShort('${j['date']}')}${done ? ' • اتسجل قبل كده' : ''}', j));
       }
     } catch (_) {}
   }
@@ -3752,9 +3946,160 @@ Future<File?> photoFileOf(String name) async {
   if (name.isEmpty) return null;
   try {
     final f = File('${(await photosDir()).path}/$name');
-    return await f.exists() ? f : null;
+    if (await f.exists()) return f;
+  } catch (_) {}
+  // v23: صور اتصورت قبل صلاحية الملفات ممكن تكون لسه في الفولدر الخاص
+  try {
+    final p = File('${(await privatePhotosDir()).path}/$name');
+    if (await p.exists()) return p;
+  } catch (_) {}
+  return null;
+}
+
+/// v23: فولدر الصور الخاص بالتطبيق (بيتمسح لو التطبيق اتمسح)
+Future<Directory> privatePhotosDir() async {
+  final appDir = await getApplicationDocumentsDirectory();
+  return Directory('${appDir.path}/$kFolder/Photos');
+}
+
+/// v23: ينقل الصور من [from] لـ [to] بأمان: ينسخ، يتأكد إن الحجم زي بعضه، وبعدين يمسح الأصلي.
+/// عمره ما يكتب فوق صورة موجودة (لو الاسم موجود بنفس الحجم يمسح النسخة الخاصة بس، لو حجم مختلف يسيبها).
+Future<int> migratePhotos(Directory from, Directory to) async {
+  var moved = 0;
+  try {
+    if (from.absolute.path == to.absolute.path) return 0;
+    if (!await from.exists()) return 0;
+    if (!await to.exists()) await to.create(recursive: true);
+    await for (final e in from.list()) {
+      if (e is! File) continue;
+      final name = e.uri.pathSegments.last;
+      if (name.startsWith('.')) continue;
+      try {
+        final len = await e.length();
+        final dst = File('${to.path}/$name');
+        if (await dst.exists()) {
+          if (await dst.length() == len) await e.delete();
+          continue;
+        }
+        await e.copy(dst.path);
+        if (await dst.length() == len) {
+          await e.delete();
+          moved++;
+        } else {
+          try {
+            await dst.delete();
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return moved;
+}
+
+/// v23: لما صلاحية الملفات تبقى موجودة ← انقل صور الفولدر الخاص للفولدر العادي «A2R Money/Photos»
+Future<int> migratePrivatePhotosIfPossible() async {
+  if (!Platform.isAndroid) return 0;
+  try {
+    if (!await hasSharedStorageAccess()) return 0;
+    final shared = await photosDir();
+    if (!shared.path.startsWith('/storage/')) return 0;
+    return await migratePhotos(await privatePhotosDir(), shared);
+  } catch (_) {
+    return 0;
+  }
+}
+
+// ==================== v23: نسخة كاملة بالصور (ZIP) ====================
+const String kFullBackupPrefix = 'A2R_Money_Full_';
+const int kKeepFullBackups = 3;
+const String kFullDataName = 'A2R_Money_Data.json';
+
+/// ZIP فيه ملف البيانات + فولدر Photos
+List<int> buildFullBackupZip(Map<String, dynamic> payload, Map<String, List<int>> photos) {
+  final a = Archive();
+  final data = utf8.encode(jsonEncode(payload));
+  a.addFile(ArchiveFile(kFullDataName, data.length, data));
+  photos.forEach((name, bytes) {
+    final n = name.split('/').last;
+    if (n.isEmpty || n.startsWith('.')) return;
+    a.addFile(ArchiveFile('Photos/$n', bytes.length, bytes));
+  });
+  return ZipEncoder().encode(a) ?? <int>[];
+}
+
+/// يقرا البيانات من ZIP (من غير الصور) — null لو مش نسخة A2R Money
+Map<String, dynamic>? fullBackupJson(List<int> zip) {
+  try {
+    final a = ZipDecoder().decodeBytes(zip);
+    final f = a.findFile(kFullDataName);
+    if (f == null) return null;
+    final j = jsonDecode(utf8.decode(f.content as List<int>));
+    if (j is! Map<String, dynamic> || j['app'] != kAppName || j['places'] is! List) return null;
+    return j;
   } catch (_) {
     return null;
+  }
+}
+
+/// يطلّع الصور من ZIP لفولدر — عمره ما يكتب فوق صورة موجودة. بيرجع عدد اللي اتنسخ.
+Future<int> extractBackupPhotos(List<int> zip, Directory to) async {
+  var n = 0;
+  try {
+    final a = ZipDecoder().decodeBytes(zip);
+    if (!await to.exists()) await to.create(recursive: true);
+    for (final f in a.files) {
+      if (!f.isFile || !f.name.startsWith('Photos/')) continue;
+      final name = f.name.substring(7);
+      if (name.isEmpty || name.contains('/') || name.contains('..') || name.startsWith('.')) continue;
+      final dst = File('${to.path}/$name');
+      if (await dst.exists()) continue;
+      await dst.writeAsBytes(f.content as List<int>, flush: true);
+      n++;
+    }
+  } catch (_) {}
+  return n;
+}
+
+/// يعمل النسخة الكاملة في «A2R Money/Backups» (آخر ٣ بس)
+Future<File?> writeFullBackup(MoneyData d) async {
+  try {
+    final photos = <String, List<int>>{};
+    final names = d.txns.map((t) => t.photo).where((x) => x.isNotEmpty).toSet();
+    for (final nm in names) {
+      final f = await photoFileOf(nm);
+      if (f != null) photos[nm] = await f.readAsBytes();
+    }
+    final bytes = buildFullBackupZip(backupPayload(d), photos);
+    if (bytes.isEmpty) return null;
+    final dir = await getAppFolder(requestPermissions: false);
+    final b = Directory('${dir.path}/$kBackupsFolder');
+    if (!await b.exists()) await b.create(recursive: true);
+    final n = DateTime.now();
+    final f = File('${b.path}/$kFullBackupPrefix${isoDate(n)}_${two(n.hour)}${two(n.minute)}.zip');
+    await f.writeAsBytes(bytes, flush: true);
+    try {
+      final all = <File>[];
+      await for (final e in b.list()) {
+        if (e is File && e.uri.pathSegments.last.startsWith(kFullBackupPrefix) && e.path.endsWith('.zip')) all.add(e);
+      }
+      all.sort((x, y) => y.path.compareTo(x.path));
+      for (final x in all.skip(kKeepFullBackups)) {
+        await x.delete();
+      }
+    } catch (_) {}
+    return f;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// بعد استرجاع نسخة: لو كانت ZIP ← طلّع صورها (من غير ما نكتب فوق حاجة)
+Future<int> restorePhotosOf(FoundFile b) async {
+  if (!b.file.path.endsWith('.zip')) return 0;
+  try {
+    return await extractBackupPhotos(await b.file.readAsBytes(), await photosDir());
+  } catch (_) {
+    return 0;
   }
 }
 
@@ -3779,7 +4124,7 @@ class ReceiptPhoto extends StatelessWidget {
           final f = s.data;
           if (f == null) {
             return Text(s.connectionState == ConnectionState.done ? 'الصورة مش موجودة على التليفون ده' : '…',
-                style: const TextStyle(color: C.muted, fontSize: 12));
+                style: TextStyle(color: C.muted, fontSize: 12));
           }
           return InkWell(
             onTap: () => Navigator.push(
@@ -3789,8 +4134,7 @@ class ReceiptPhoto extends StatelessWidget {
                         appBar: AppBar(title: const Text('صورة الإيصال')),
                         body: Center(child: InteractiveViewer(maxScale: 6, child: Image.file(f)))))),
             child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.file(f, height: height, fit: BoxFit.cover, width: double.infinity)),
+                borderRadius: BorderRadius.circular(14), child: Image.file(f, height: height, fit: BoxFit.cover, width: double.infinity)),
           );
         },
       );
@@ -3830,8 +4174,8 @@ Future<void> openOrShareFile(BuildContext context, String path, String mime) asy
   }
   if (res.type == ResultType.done) return;
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('مفيش برنامج فتح الملف — هنفتحلك المشاركة (نزّل WPS أو Excel لو عايز تفتحه)')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('مفيش برنامج فتح الملف — هنفتحلك المشاركة (نزّل WPS أو Excel لو عايز تفتحه)')));
   }
   try {
     await Share.shareXFiles([XFile(path, mimeType: mime)]);
@@ -3938,7 +4282,7 @@ class SectionTitle extends StatelessWidget {
         child: Row(children: [
           Container(width: 4, height: 18, decoration: BoxDecoration(color: C.gold, borderRadius: BorderRadius.circular(4))),
           const SizedBox(width: 8),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: C.text))),
+          Expanded(child: Text(text, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: C.text))),
           if (trailing != null) trailing!,
         ]),
       );
@@ -3984,12 +4328,18 @@ class PhoneBadge extends StatelessWidget {
 }
 
 /// شريط فوق في وضع الفرجة على التليفون التاني
+/// v23: « (من 3 أيام)» جنب وقت آخر نسخة
+String _ago(String at) {
+  final w = DateTime.tryParse(at)?.toLocal();
+  if (w == null) return '';
+  return ' (${agoDaysText(daysBetweenIso(isoDate(w), isoDate(DateTime.now())))})';
+}
+
 class ViewBanner extends StatelessWidget {
   final String name, at;
   final bool partial;
   final VoidCallback onSync, onBack;
-  const ViewBanner(
-      {super.key, required this.name, required this.at, required this.partial, required this.onSync, required this.onBack});
+  const ViewBanner({super.key, required this.name, required this.at, required this.partial, required this.onSync, required this.onBack});
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -4003,17 +4353,16 @@ class ViewBanner extends StatelessWidget {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.visibility_rounded, color: C.blue, size: 20),
+          Icon(Icons.visibility_rounded, color: C.blue, size: 20),
           const SizedBox(width: 6),
           Expanded(
-            child: Text('بتتفرج على $name', maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w900, color: C.blue)),
+            child: Text('بتتفرج على $name',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w900, color: C.blue)),
           ),
         ]),
-        Text('آخر نسخة ${fmtStamp(at)} • تقدر تسجّل مصروف ليه — الباقي فرجة بس', style: const TextStyle(color: C.muted, fontSize: 12)),
+        Text('آخر نسخة ${fmtStamp(at)}${_ago(at)} • تقدر تسجّل مصروف ليه — الباقي فرجة بس', style: TextStyle(color: C.muted, fontSize: 12)),
         if (partial)
-          Text('نسخة قديمة — خلي $name يحدّث التطبيق ويبعت نسخة عشان الأرصدة تبان كاملة',
-              style: const TextStyle(color: C.gold, fontSize: 11.5)),
+          Text('نسخة قديمة — خلي $name يحدّث التطبيق ويبعت نسخة عشان الأرصدة تبان كاملة', style: TextStyle(color: C.gold, fontSize: 11.5)),
         const SizedBox(height: 4),
         Wrap(spacing: 8, runSpacing: 4, children: [
           OutlinedButton.icon(
@@ -4046,8 +4395,9 @@ String fmtStamp(String at) {
 
 class Pill extends StatelessWidget {
   final String text;
-  final Color color;
-  const Pill(this.text, {super.key, this.color = C.gold});
+  final Color? _color;
+  Color get color => _color ?? C.gold;
+  const Pill(this.text, {super.key, Color? color}) : _color = color;
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
@@ -4071,14 +4421,15 @@ class MonthSwitcher extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.line)),
       child: Row(children: [
-        IconButton(tooltip: 'الشهر اللي فات', onPressed: () => onChanged(shiftMonth(month, -1)), icon: const Icon(Icons.chevron_right_rounded)),
+        IconButton(
+            tooltip: 'الشهر اللي فات', onPressed: () => onChanged(shiftMonth(month, -1)), icon: const Icon(Icons.chevron_right_rounded)),
         Expanded(
           child: InkWell(
             onTap: month == now ? null : () => onChanged(now),
             child: Column(children: [
               Text(monthLabel(month), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               Text(month == now ? 'الشهر الحالي (من ١ لـ ${daysInMonth(f.year, f.month)})' : 'دوس هنا ترجع للشهر الحالي',
-                  style: const TextStyle(fontSize: 11, color: C.muted)),
+                  style: TextStyle(fontSize: 11, color: C.muted)),
             ]),
           ),
         ),
@@ -4110,7 +4461,7 @@ Future<bool> confirmDialog(BuildContext context, String title, String body,
 void toast(BuildContext context, String m, {bool bad = false}) {
   ScaffoldMessenger.of(context).hideCurrentSnackBar();
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    content: Text(m),
+    content: Text(m, style: TextStyle(color: bad ? Colors.white : C.text)),
     backgroundColor: bad ? const Color(0xFF7F1D1D) : C.card2,
     duration: Duration(seconds: bad ? 5 : 3),
   ));
@@ -4214,6 +4565,7 @@ class MaskedAmount extends StatelessWidget {
   final String text;
   final TextStyle? style;
   final bool showIcon;
+
   /// v10: الأماكن اللي الرقم ده تبعها — فتح المكان بيفتحه، والدوس عليه بيفتح المكان كله
   final List<String> places;
   const MaskedAmount({super.key, required this.keyId, required this.text, this.style, this.showIcon = true, this.places = const []});
@@ -4359,7 +4711,7 @@ class _PinPadDialogState extends State<PinPadDialog> {
       padding: const EdgeInsets.all(5),
       child: Material(
         color: k == 'ok' ? C.gold.withValues(alpha: 0.22) : C.bg2,
-        shape: const CircleBorder(side: BorderSide(color: C.line)),
+        shape: CircleBorder(side: BorderSide(color: C.line)),
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: k.isEmpty ? null : () => k == 'ok' ? _submit() : _press(k),
@@ -4386,13 +4738,13 @@ class _PinPadDialogState extends State<PinPadDialog> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.lock_rounded, color: C.gold, size: 30),
+          Icon(Icons.lock_rounded, color: C.gold, size: 30),
           const SizedBox(height: 6),
           Text(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           if (widget.subtitle.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(widget.subtitle, textAlign: TextAlign.center, style: const TextStyle(color: C.muted, fontSize: 12.5)),
+              child: Text(widget.subtitle, textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12.5)),
             ),
           const SizedBox(height: 14),
           Directionality(
@@ -4438,11 +4790,10 @@ class _PinPadDialogState extends State<PinPadDialog> {
 
 /// رقم سري جديد: يتكتب مرتين. null = اتلغى.
 Future<String?> askNewPin(BuildContext context) async {
-  final a = await showDialog<String>(
-      context: context, builder: (c) => const PinPadDialog(title: 'رقم سري جديد', subtitle: 'من 4 لـ 6 أرقام'));
+  final a =
+      await showDialog<String>(context: context, builder: (c) => const PinPadDialog(title: 'رقم سري جديد', subtitle: 'من 4 لـ 6 أرقام'));
   if (a == null || !context.mounted) return null;
-  final b = await showDialog<String>(
-      context: context, builder: (c) => const PinPadDialog(title: 'اكتبه تاني للتأكيد'));
+  final b = await showDialog<String>(context: context, builder: (c) => const PinPadDialog(title: 'اكتبه تاني للتأكيد'));
   if (b == null || !context.mounted) return null;
   if (a != b) {
     toast(context, 'الرقمين مش زي بعض — جرّب تاني', bad: true);
@@ -4520,16 +4871,20 @@ class _MoneyCalendarState extends State<MoneyCalendar> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(14, 16, 14, 10),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('اختار اليوم', style: TextStyle(fontSize: 13, color: C.muted)),
+          Text('اختار اليوم', style: TextStyle(fontSize: 13, color: C.muted)),
           Text('${arabicWeekdays[picked.weekday - 1]} ${arDate(picked)}',
-              style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: C.gold)),
-          const Divider(height: 20, color: C.line),
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: C.gold)),
+          Divider(height: 20, color: C.line),
           Row(children: [
-            IconButton(onPressed: () => setState(() => month = DateTime(month.year, month.month - 1)), icon: const Icon(Icons.chevron_right_rounded)),
+            IconButton(
+                onPressed: () => setState(() => month = DateTime(month.year, month.month - 1)),
+                icon: const Icon(Icons.chevron_right_rounded)),
             Expanded(
                 child: Text('${arabicMonths[month.month - 1]} ${month.year}',
                     textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
-            IconButton(onPressed: () => setState(() => month = DateTime(month.year, month.month + 1)), icon: const Icon(Icons.chevron_left_rounded)),
+            IconButton(
+                onPressed: () => setState(() => month = DateTime(month.year, month.month + 1)),
+                icon: const Icon(Icons.chevron_left_rounded)),
           ]),
           Row(
               children: kCalHeads
@@ -4537,7 +4892,9 @@ class _MoneyCalendarState extends State<MoneyCalendar> {
                       child: Center(
                           child: Text(h,
                               style: TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w700, color: h == 'جمعة' ? C.muted.withValues(alpha: 0.6) : C.muted)))))
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: h == 'جمعة' ? C.muted.withValues(alpha: 0.6) : C.muted)))))
                   .toList()),
           const SizedBox(height: 6),
           for (var w = 0; w < cells.length ~/ 7; w++)
@@ -4584,9 +4941,7 @@ class _MoneyCalendarState extends State<MoneyCalendar> {
             ),
             child: Text('${d.day}',
                 style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: sel || isToday ? FontWeight.w800 : FontWeight.normal,
-                    color: sel ? const Color(0xFF231A00) : C.text)),
+                    fontSize: 15, fontWeight: sel || isToday ? FontWeight.w800 : FontWeight.normal, color: sel ? C.onGold : C.text)),
           ),
         ),
       ),
@@ -4651,7 +5006,7 @@ class PlaceField extends StatelessWidget {
             ),
             if (p != null)
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                const Text('الرصيد دلوقتي', style: TextStyle(fontSize: 10.5, color: C.muted)),
+                Text('الرصيد دلوقتي', style: TextStyle(fontSize: 10.5, color: C.muted)),
                 MaskedAmount(
                     keyId: 'field:${data.phoneId}:${p.id}',
                     places: [p.id],
@@ -4659,12 +5014,12 @@ class PlaceField extends StatelessWidget {
                     style: TextStyle(fontWeight: FontWeight.w800, color: bal < 0 ? C.red : C.emerald)),
               ]),
             const SizedBox(width: 6),
-            const Icon(Icons.expand_more_rounded, color: C.muted),
+            Icon(Icons.expand_more_rounded, color: C.muted),
           ]),
         ),
       ),
       if (err)
-        Padding(padding: const EdgeInsets.only(top: 4, right: 6), child: Text(errorText!, style: const TextStyle(color: C.red, fontSize: 12))),
+        Padding(padding: const EdgeInsets.only(top: 4, right: 6), child: Text(errorText!, style: TextStyle(color: C.red, fontSize: 12))),
     ]);
   }
 }
@@ -4681,17 +5036,18 @@ Future<String?> pickPlace(BuildContext context, MoneyData d, {required String ti
           Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 10),
           if (list.isEmpty)
-            const Padding(padding: EdgeInsets.all(12), child: Text('مفيش أماكن — ضيف مكان من الإعدادات', style: TextStyle(color: C.muted))),
+            Padding(padding: EdgeInsets.all(12), child: Text('مفيش أماكن — ضيف مكان من الإعدادات', style: TextStyle(color: C.muted))),
           Flexible(
             child: ListView(shrinkWrap: true, children: [
               for (final p in list)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: C.line)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: C.line)),
                     tileColor: C.card,
                     leading: CircleAvatar(
-                        backgroundColor: placeColor(p.kind).withValues(alpha: 0.18), child: Icon(placeIcon(p.kind), color: placeColor(p.kind))),
+                        backgroundColor: placeColor(p.kind).withValues(alpha: 0.18),
+                        child: Icon(placeIcon(p.kind), color: placeColor(p.kind))),
                     title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
                     trailing: Builder(builder: (_) {
                       final b = d.balanceOf(p.id, excludeTxnId: replacingTxnId);
@@ -4724,18 +5080,19 @@ class AuthorChip extends StatelessWidget {
     return Wrap(spacing: 6, runSpacing: 4, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(color: C.mine.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20), border: Border.all(color: C.mine)),
+        decoration: BoxDecoration(
+            color: C.mine.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20), border: Border.all(color: C.mine)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.edit_rounded, size: 12, color: C.mine),
+          Icon(Icons.edit_rounded, size: 12, color: C.mine),
           const SizedBox(width: 4),
-          Text('سجّلها $who', style: const TextStyle(fontSize: 11.5, color: C.mine, fontWeight: FontWeight.w800)),
+          Text('سجّلها $who', style: TextStyle(fontSize: 11.5, color: C.mine, fontWeight: FontWeight.w800)),
         ]),
       ),
       if (t.pending)
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: C.muted)),
-          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.schedule_rounded, size: 12, color: C.muted),
             SizedBox(width: 4),
             Text('لسه ماوصلتش', style: TextStyle(fontSize: 11.5, color: C.muted, fontWeight: FontWeight.w700)),
@@ -4831,15 +5188,16 @@ class TxnTile extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title(), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(title(),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
-                  Text(sub.join(' • '), style: const TextStyle(fontSize: 12, color: C.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(sub.join(' • '), style: TextStyle(fontSize: 12, color: C.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
                   if (hits != null && hits!.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
                         hits!.map((e) => e.amount == null ? '${e.name} (من غير مبلغ)' : '${e.name} ${egp(e.amount!)}').join(' • '),
-                        style: const TextStyle(fontSize: 13, color: C.gold, fontWeight: FontWeight.w800),
+                        style: TextStyle(fontSize: 13, color: C.gold, fontWeight: FontWeight.w800),
                       ),
                     ),
                   if (t.items.isNotEmpty)
@@ -4847,15 +5205,16 @@ class TxnTile extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
                         'الأصناف: ${t.itemsLine}${t.itemsRemainder > 0 ? ' • من غير تفصيل ${money(t.itemsRemainder)}' : ''}',
-                        style: const TextStyle(fontSize: 12, color: C.text),
+                        style: TextStyle(fontSize: 12, color: C.text),
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  if (t.note.isNotEmpty) Text(t.note, style: const TextStyle(fontSize: 12, color: C.text), maxLines: 4, overflow: TextOverflow.ellipsis),
+                  if (t.note.isNotEmpty)
+                    Text(t.note, style: TextStyle(fontSize: 12, color: C.text), maxLines: 4, overflow: TextOverflow.ellipsis),
                   if (t.byOther) Padding(padding: const EdgeInsets.only(top: 4), child: AuthorChip(t: t)),
                   if (t.photo.isNotEmpty)
-                    const Padding(
+                    Padding(
                         padding: EdgeInsets.only(top: 2),
                         child: Row(children: [
                           Icon(Icons.photo_rounded, size: 14, color: C.gold),
@@ -4867,11 +5226,44 @@ class TxnTile extends StatelessWidget {
               const SizedBox(width: 8),
               Builder(builder: (context) {
                 final txt = t.type == tTransfer ? money(t.amount) : (inc ? '+${money(t.amount)}' : '-${money(t.amount)}');
-                final st = TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: t.type == tTransfer ? C.blue : (inc ? C.emerald : C.text));
+                final st =
+                    TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: t.type == tTransfer ? C.blue : (inc ? C.emerald : C.text));
                 // v10: إضافة/سحب/تحويل/أمانة/تحويش… مخفية لحد ما تفتح مكانها بالرقم السري
                 if (!isBalanceTxn(t.type)) return Text(txt, style: st);
                 return MaskedAmount(keyId: 'txn:${t.id}', places: txnPlaces(t), text: txt, showIcon: false, style: st);
               }),
+              // v23: ⋮ (تعديل / مسح) بدل الدوسة الطويلة المستخبية — الدوسة الطويلة لسه شغالة
+              if (onLongPress != null)
+                SizedBox(
+                  width: 34,
+                  child: PopupMenuButton<String>(
+                    key: ValueKey('txn-menu-${t.id}'),
+                    tooltip: 'تعديل / مسح',
+                    padding: EdgeInsets.zero,
+                    icon: Icon(Icons.more_vert_rounded, color: C.muted, size: 22),
+                    onSelected: (v) {
+                      if (v == 'edit') onTap?.call();
+                      if (v == 'del') onLongPress?.call();
+                    },
+                    itemBuilder: (_) => [
+                      if (onTap != null)
+                        PopupMenuItem(
+                            value: 'edit',
+                            child: Row(children: [
+                              Icon(Icons.edit_rounded, color: C.gold, size: 20),
+                              const SizedBox(width: 10),
+                              const Text('تعديل')
+                            ])),
+                      PopupMenuItem(
+                          value: 'del',
+                          child: Row(children: [
+                            Icon(Icons.delete_outline_rounded, color: C.red, size: 20),
+                            const SizedBox(width: 10),
+                            Text('مسح', style: TextStyle(color: C.red))
+                          ])),
+                    ],
+                  ),
+                ),
             ]),
           ),
         ),
@@ -4918,44 +5310,244 @@ class VoiceExpense {
 }
 
 const Map<String, int> _vUnits = {
-  'واحد': 1, 'واحده': 1, 'اتنين': 2, 'اثنين': 2, 'اتنان': 2, 'اثنان': 2,
-  'تلاته': 3, 'ثلاثه': 3, 'تلات': 3, 'ثلاث': 3, 'اربعه': 4, 'اربع': 4,
-  'خمسه': 5, 'خمس': 5, 'سته': 6, 'سبعه': 7, 'سبع': 7, 'تمانيه': 8, 'ثمانيه': 8, 'تمانه': 8,
-  'تسعه': 9, 'تسع': 9, 'عشره': 10, 'عشر': 10,
-  'حداشر': 11, 'احداشر': 11, 'اتناشر': 12, 'اطناشر': 12, 'تلتاشر': 13, 'تلطاشر': 13,
-  'اربعتاشر': 14, 'اربعطاشر': 14, 'خمستاشر': 15, 'خمسطاشر': 15, 'ستاشر': 16, 'سطاشر': 16,
-  'سبعتاشر': 17, 'سبعطاشر': 17, 'تمنتاشر': 18, 'تمنطاشر': 18, 'تسعتاشر': 19, 'تسعطاشر': 19,
-  'عشرين': 20, 'تمنين': 80, 'عشرون': 20, 'تلاتين': 30, 'ثلاثين': 30, 'اربعين': 40, 'خمسين': 50,
-  'ستين': 60, 'سبعين': 70, 'تمانين': 80, 'ثمانين': 80, 'تسعين': 90,
+  'واحد': 1,
+  'واحده': 1,
+  'اتنين': 2,
+  'اثنين': 2,
+  'اتنان': 2,
+  'اثنان': 2,
+  'تلاته': 3,
+  'ثلاثه': 3,
+  'تلات': 3,
+  'ثلاث': 3,
+  'اربعه': 4,
+  'اربع': 4,
+  'خمسه': 5,
+  'خمس': 5,
+  'سته': 6,
+  'سبعه': 7,
+  'سبع': 7,
+  'تمانيه': 8,
+  'ثمانيه': 8,
+  'تمانه': 8,
+  'تسعه': 9,
+  'تسع': 9,
+  'عشره': 10,
+  'عشر': 10,
+  'حداشر': 11,
+  'احداشر': 11,
+  'اتناشر': 12,
+  'اطناشر': 12,
+  'تلتاشر': 13,
+  'تلطاشر': 13,
+  'اربعتاشر': 14,
+  'اربعطاشر': 14,
+  'خمستاشر': 15,
+  'خمسطاشر': 15,
+  'ستاشر': 16,
+  'سطاشر': 16,
+  'سبعتاشر': 17,
+  'سبعطاشر': 17,
+  'تمنتاشر': 18,
+  'تمنطاشر': 18,
+  'تسعتاشر': 19,
+  'تسعطاشر': 19,
+  'عشرين': 20,
+  'تمنين': 80,
+  'عشرون': 20,
+  'تلاتين': 30,
+  'ثلاثين': 30,
+  'اربعين': 40,
+  'خمسين': 50,
+  'ستين': 60,
+  'سبعين': 70,
+  'تمانين': 80,
+  'ثمانين': 80,
+  'تسعين': 90,
 };
 const Map<String, int> _vHundreds = {
-  'ميه': 100, 'مايه': 100, 'مائه': 100, 'ميتين': 200, 'مئتين': 200, 'مايتين': 200,
-  'تلتميه': 300, 'تلاتميه': 300, 'ثلاثمائه': 300, 'ثلاثميه': 300,
-  'ربعميه': 400, 'اربعميه': 400, 'اربعمائه': 400, 'خمسميه': 500, 'خمسمائه': 500,
-  'ستميه': 600, 'ستمائه': 600, 'سبعميه': 700, 'سبعمائه': 700,
-  'تمنميه': 800, 'تمانميه': 800, 'ثمانمائه': 800, 'تسعميه': 900, 'تسعمائه': 900,
+  'ميه': 100,
+  'مايه': 100,
+  'مائه': 100,
+  'ميتين': 200,
+  'مئتين': 200,
+  'مايتين': 200,
+  'تلتميه': 300,
+  'تلاتميه': 300,
+  'ثلاثمائه': 300,
+  'ثلاثميه': 300,
+  'ربعميه': 400,
+  'اربعميه': 400,
+  'اربعمائه': 400,
+  'خمسميه': 500,
+  'خمسمائه': 500,
+  'ستميه': 600,
+  'ستمائه': 600,
+  'سبعميه': 700,
+  'سبعمائه': 700,
+  'تمنميه': 800,
+  'تمانميه': 800,
+  'ثمانمائه': 800,
+  'تسعميه': 900,
+  'تسعمائه': 900,
 };
 const Map<String, int> _vThousands = {
-  'الفين': 2000, 'الفان': 2000, 'تلاتلاف': 3000, 'تلتلاف': 3000, 'تلات تلاف': 3000,
-  'اربعتلاف': 4000, 'اربعةالاف': 4000, 'خمستلاف': 5000, 'ستلاف': 6000, 'سبعتلاف': 7000,
-  'تمنتلاف': 8000, 'تسعتلاف': 9000, 'عشرتلاف': 10000,
+  'الفين': 2000,
+  'الفان': 2000,
+  'تلاتلاف': 3000,
+  'تلتلاف': 3000,
+  'تلات تلاف': 3000,
+  'اربعتلاف': 4000,
+  'اربعةالاف': 4000,
+  'خمستلاف': 5000,
+  'ستلاف': 6000,
+  'سبعتلاف': 7000,
+  'تمنتلاف': 8000,
+  'تسعتلاف': 9000,
+  'عشرتلاف': 10000,
 };
 const Set<String> _vThousandWord = {'الف', 'الاف', 'تلاف', 'آلاف'};
-const Set<String> _vCurrency = {'جنيه', 'جنيهات', 'جنيها', 'الجنيه', 'ج', 'جم', 'جنية', 'جني', 'جنى', 'الجني', 'pound', 'pounds', 'egp', 'le'};
-const Set<String> _vQtyUnits = {
-  'كيلو', 'كيلوه', 'كيلوين', 'كيلوات', 'جرام', 'جرامات', 'لتر', 'لترات', 'علبه', 'علب', 'كرتونه', 'كراتين',
-  'باكو', 'باكوات', 'رغيف', 'ارغفه', 'زجاجه', 'ازازه', 'ازايز', 'حته', 'حتت', 'كيس', 'اكياس', 'طبق', 'اطباق',
-  'دسته', 'نص', 'ربع', 'قطعه', 'كوبايه', 'شريط', 'شرايط', 'عبوه', 'متر', 'وجبه', 'وجبات', 'فرخه', 'فراخ',
+const Set<String> _vCurrency = {
+  'جنيه',
+  'جنيهات',
+  'جنيها',
+  'الجنيه',
+  'ج',
+  'جم',
+  'جنية',
+  'جني',
+  'جنى',
+  'الجني',
+  'pound',
+  'pounds',
+  'egp',
+  'le'
 };
-const Set<String> _vTotalWords = {'الكل', 'كله', 'كلهم', 'المجموع', 'مجموع', 'اجمالي', 'الاجمالي', 'حوالي', 'بحوالي', 'المبلغ', 'الحساب', 'حسابهم'};
+const Set<String> _vQtyUnits = {
+  'كيلو',
+  'كيلوه',
+  'كيلوين',
+  'كيلوات',
+  'جرام',
+  'جرامات',
+  'لتر',
+  'لترات',
+  'علبه',
+  'علب',
+  'كرتونه',
+  'كراتين',
+  'باكو',
+  'باكوات',
+  'رغيف',
+  'ارغفه',
+  'زجاجه',
+  'ازازه',
+  'ازايز',
+  'حته',
+  'حتت',
+  'كيس',
+  'اكياس',
+  'طبق',
+  'اطباق',
+  'دسته',
+  'نص',
+  'ربع',
+  'قطعه',
+  'كوبايه',
+  'شريط',
+  'شرايط',
+  'عبوه',
+  'متر',
+  'وجبه',
+  'وجبات',
+  'فرخه',
+  'فراخ',
+};
+const Set<String> _vTotalWords = {
+  'الكل',
+  'كله',
+  'كلهم',
+  'المجموع',
+  'مجموع',
+  'اجمالي',
+  'الاجمالي',
+  'حوالي',
+  'بحوالي',
+  'المبلغ',
+  'الحساب',
+  'حسابهم'
+};
 const Set<String> _vPayVerbs = {'دفعت', 'دفعنا', 'صرفت', 'صرفنا', 'سحبت', 'حاسبت', 'ادفع', 'اتدفع'};
 const Set<String> _vSkip = {
-  'اشتريت', 'اشتريتلي', 'اشترينا', 'اشتري', 'شريت', 'شرينا', 'جبت', 'جبنا', 'جيبت', 'دفعت', 'دفعنا', 'صرفت', 'صرفنا',
-  'سجل', 'سجلي', 'اديت', 'اديته', 'اديتها', 'ادفعت', 'اكتب', 'مصروف', 'مصاريف', 'صرف', 'يعني', 'كمان', 'برضه', 'بس', 'ده', 'دي', 'دول', 'حق', 'تمن', 'سعر',
-  'يا', 'اه', 'ايوه', 'طيب', 'كده', 'حاجه', 'حاجات', 'شويه', 'العيال', 'الولاد', 'العيله', 'الاولاد', 'انا', 'ليا', 'لنفسي',
+  'اشتريت',
+  'اشتريتلي',
+  'اشترينا',
+  'اشتري',
+  'شريت',
+  'شرينا',
+  'جبت',
+  'جبنا',
+  'جيبت',
+  'دفعت',
+  'دفعنا',
+  'صرفت',
+  'صرفنا',
+  'سجل',
+  'سجلي',
+  'اديت',
+  'اديته',
+  'اديتها',
+  'ادفعت',
+  'اكتب',
+  'مصروف',
+  'مصاريف',
+  'صرف',
+  'يعني',
+  'كمان',
+  'برضه',
+  'بس',
+  'ده',
+  'دي',
+  'دول',
+  'حق',
+  'تمن',
+  'سعر',
+  'يا',
+  'اه',
+  'ايوه',
+  'طيب',
+  'كده',
+  'حاجه',
+  'حاجات',
+  'شويه',
+  'العيال',
+  'الولاد',
+  'العيله',
+  'الاولاد',
+  'انا',
+  'ليا',
+  'لنفسي',
 };
 const Set<String> _vClose = {
-  'من', 'في', 'على', 'علي', 'ع', 'عشان', 'علشان', 'ل', 'لل', 'عند', 'مع', 'و', 'بتوع', 'بتاع', 'بتاعه', 'بتاعت', 'ب', 'او', 'ولا',
+  'من',
+  'في',
+  'على',
+  'علي',
+  'ع',
+  'عشان',
+  'علشان',
+  'ل',
+  'لل',
+  'عند',
+  'مع',
+  'و',
+  'بتوع',
+  'بتاع',
+  'بتاعه',
+  'بتاعت',
+  'ب',
+  'او',
+  'ولا',
 };
 const Set<String> _vKeepWaw = {'ورق', 'ورد', 'وقود', 'وجبه', 'وسط', 'ولاعه', 'وش', 'وسخ', 'ورنيش', 'وايت', 'وافل'};
 
@@ -5029,7 +5621,10 @@ _VNum? _vNumberAt(List<String> n, int i) {
     var t = n[j];
     var w = t;
     // v8: «وتلاتين جنيه جبنة» / «وبخمسة وستين» — الواو اللي بتوصل صنف بالتاني
-    if (j == i && !_vIsDigits(t) && t.length > 2 && t.startsWith('و') &&
+    if (j == i &&
+        !_vIsDigits(t) &&
+        t.length > 2 &&
+        t.startsWith('و') &&
         (_vIsNumWord(t.substring(1)) || (t.startsWith('وب') && _vIsNumWord(t.substring(2))))) {
       t = t.substring(1);
       w = t;
@@ -5161,17 +5756,25 @@ const List<(String, String, bool)> _vKindWords = [
 
 /// تخمين البند من كلمات معروفة (بيتختار بس لو البند موجود عندك فعلًا)
 const List<(List<String>, List<(String, String)>)> _vCatHints = [
-  (['تاكسي', 'اوبر', 'كريم', 'ميكروباص', 'مشروع', 'اتوبيس', 'مترو', 'توكتوك', 'بنزين', 'سولار', 'ركنه', 'مواصلات'],
-      [(kGroupPersonal, 'مواصلات'), (kGroupWork, 'مواصلات شغل')]),
+  (
+    ['تاكسي', 'اوبر', 'كريم', 'ميكروباص', 'مشروع', 'اتوبيس', 'مترو', 'توكتوك', 'بنزين', 'سولار', 'ركنه', 'مواصلات'],
+    [(kGroupPersonal, 'مواصلات'), (kGroupWork, 'مواصلات شغل')]
+  ),
   (['دوا', 'دواء', 'ادويه', 'صيدليه', 'دكتور', 'كشف', 'تحاليل', 'تحليل', 'علاج', 'اشعه'], [(kGroupPersonal, 'علاج ودوا')]),
   (['شحن', 'رصيد', 'باقه', 'كروت', 'فكه'], [(kGroupPersonal, 'موبايل وكروت')]),
-  (['خضار', 'فاكهه', 'طماطم', 'بطاطس', 'خيار', 'بصل', 'موز', 'برتقال', 'تفاح', 'ليمون', 'جزر', 'كوسه', 'بتنجان', 'فلفل', 'عنب', 'مانجه'],
-      [(kGroupHome, 'خضار وفاكهة')]),
+  (
+    ['خضار', 'فاكهه', 'طماطم', 'بطاطس', 'خيار', 'بصل', 'موز', 'برتقال', 'تفاح', 'ليمون', 'جزر', 'كوسه', 'بتنجان', 'فلفل', 'عنب', 'مانجه'],
+    [(kGroupHome, 'خضار وفاكهة')]
+  ),
   (['لحمه', 'فراخ', 'فرخه', 'سمك', 'كفته', 'كبده', 'بانيه', 'جمبري'], [(kGroupHome, 'لحمة وفراخ')]),
-  (['عيش', 'جبنه', 'لبن', 'رز', 'سكر', 'زيت', 'شاي', 'مكرونه', 'بيض', 'منظفات', 'صابون', 'سمنه', 'دقيق', 'فول', 'عدس', 'زبادي', 'مسحوق'],
-      [(kGroupHome, 'طلبات البيت'), (kGroupPersonal, 'أكل وشرب')]),
-  (['اكل', 'غدا', 'عشا', 'فطار', 'سندوتش', 'سندوتشات', 'قهوه', 'ساقعه', 'بيتزا', 'كشري', 'شاورما', 'مشروب'],
-      [(kGroupPersonal, 'أكل وشرب'), (kGroupWork, 'أكل في الشغل')]),
+  (
+    ['عيش', 'جبنه', 'لبن', 'رز', 'سكر', 'زيت', 'شاي', 'مكرونه', 'بيض', 'منظفات', 'صابون', 'سمنه', 'دقيق', 'فول', 'عدس', 'زبادي', 'مسحوق'],
+    [(kGroupHome, 'طلبات البيت'), (kGroupPersonal, 'أكل وشرب')]
+  ),
+  (
+    ['اكل', 'غدا', 'عشا', 'فطار', 'سندوتش', 'سندوتشات', 'قهوه', 'ساقعه', 'بيتزا', 'كشري', 'شاورما', 'مشروب'],
+    [(kGroupPersonal, 'أكل وشرب'), (kGroupWork, 'أكل في الشغل')]
+  ),
   (['درس', 'دروس', 'مدرسه', 'كتب', 'كراسات', 'سنتر'], [(kGroupHome, 'مدارس ودروس')]),
   (['قميص', 'بنطلون', 'جزمه', 'هدوم', 'لبس', 'تيشيرت', 'فستان', 'شوز'], [(kGroupPersonal, 'لبس')]),
   (['طباعه', 'ورق', 'حبر', 'ادوات'], [(kGroupWork, 'أدوات وطباعة')]),
@@ -5192,7 +5795,18 @@ VoiceExpense parseVoiceExpense(
   final used = List<bool>.filled(n.length, false);
 
   bool markPrep(int i) {
-    if (i >= 0 && !used[i] && (n[i] == 'من' || n[i] == 'ل' || n[i] == 'لل' || n[i] == 'عشان' || n[i] == 'علشان' || n[i] == 'ع' || n[i] == 'على' || n[i] == 'علي' || n[i] == 'ب' || n[i] == 'في')) {
+    if (i >= 0 &&
+        !used[i] &&
+        (n[i] == 'من' ||
+            n[i] == 'ل' ||
+            n[i] == 'لل' ||
+            n[i] == 'عشان' ||
+            n[i] == 'علشان' ||
+            n[i] == 'ع' ||
+            n[i] == 'على' ||
+            n[i] == 'علي' ||
+            n[i] == 'ب' ||
+            n[i] == 'في')) {
       used[i] = true;
       return true;
     }
@@ -5378,7 +5992,10 @@ VoiceExpense parseVoiceExpense(
       close();
       continue;
     }
-    if (t.startsWith('و') && t.length >= 3 && !_vKeepWaw.contains(_vKey(t)) && !knownItems.containsKey(_vKey(t)) &&
+    if (t.startsWith('و') &&
+        t.length >= 3 &&
+        !_vKeepWaw.contains(_vKey(t)) &&
+        !knownItems.containsKey(_vKey(t)) &&
         (curSeg.isNotEmpty || segs.isNotEmpty)) {
       close();
       t = t.substring(1);
@@ -5426,7 +6043,10 @@ VoiceExpense parseVoiceExpense(
     return false;
   }
 
-  final priced = [for (var s = 0; s < spans.length; s++) if (!spans[s].$2) s];
+  final priced = [
+    for (var s = 0; s < spans.length; s++)
+      if (!spans[s].$2) s
+  ];
   final amountFirst = priced.isNotEmpty && segs.isNotEmpty && spans[priced.first].$1.start < segs.first.start;
   for (final s in priced) {
     final sp = spans[s].$1;
@@ -5711,8 +6331,7 @@ class _VoiceListenSheetState extends State<VoiceListenSheet> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('قول المصروف بصوتك', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
-          const Text('مثلاً: «اشتريت عيش وجبنة بـ 85 جنيه من الكاش للبيت»',
-              style: TextStyle(color: C.muted, fontSize: 12.5)),
+          Text('مثلاً: «اشتريت عيش وجبنة بـ 85 جنيه من الكاش للبيت»', style: TextStyle(color: C.muted, fontSize: 12.5)),
           const SizedBox(height: 16),
           Center(
             child: GestureDetector(
@@ -5726,14 +6345,15 @@ class _VoiceListenSheetState extends State<VoiceListenSheet> {
                   color: (active ? C.emerald : C.gold).withValues(alpha: 0.18),
                   border: Border.all(color: active ? C.emerald : C.gold, width: active ? 3 : 2),
                 ),
-                child: Icon(active ? Icons.mic_rounded : Icons.mic_none_rounded,
-                    size: 46, color: active ? C.emerald : C.gold),
+                child: Icon(active ? Icons.mic_rounded : Icons.mic_none_rounded, size: 46, color: active ? C.emerald : C.gold),
               ),
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            starting ? 'ثانية…' : (listening ? 'بسمعك… اتكلم ولما تخلص دوس «خلصت»' : (hasText ? 'ده اللي اتفهم — راجعه' : 'دوس على المايك واتكلم')),
+            starting
+                ? 'ثانية…'
+                : (listening ? 'بسمعك… اتكلم ولما تخلص دوس «خلصت»' : (hasText ? 'ده اللي اتفهم — راجعه' : 'دوس على المايك واتكلم')),
             textAlign: TextAlign.center,
             style: TextStyle(color: listening ? C.emerald : C.muted, fontWeight: FontWeight.w700),
           ),
@@ -5750,23 +6370,23 @@ class _VoiceListenSheetState extends State<VoiceListenSheet> {
           ),
           if (warn != null) ...[
             const SizedBox(height: 8),
-            Text(warn!, style: const TextStyle(color: C.gold, fontSize: 12.5)),
+            Text(warn!, style: TextStyle(color: C.gold, fontSize: 12.5)),
           ],
           if (err != null) ...[
             const SizedBox(height: 8),
-            Text(err!, style: const TextStyle(color: C.red, fontSize: 13, fontWeight: FontWeight.w700)),
+            Text(err!, style: TextStyle(color: C.red, fontSize: 13, fontWeight: FontWeight.w700)),
             if (micBlocked)
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
                   onPressed: () => openAppSettings(),
-                  icon: const Icon(Icons.settings_rounded, color: C.gold),
-                  label: const Text('افتح الإعدادات', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+                  icon: Icon(Icons.settings_rounded, color: C.gold),
+                  label: Text('افتح الإعدادات', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
                 ),
               ),
           ],
           const SizedBox(height: 6),
-          const Text('الكلام بيتحول لكتابة بخدمة Google اللي على موبايلك. الصوت مش بيتحفظ في البرنامج.',
+          Text('الكلام بيتحول لكتابة بخدمة Google اللي على موبايلك. الصوت مش بيتحفظ في البرنامج.',
               style: TextStyle(color: C.muted, fontSize: 11.5)),
           const SizedBox(height: 12),
           Row(children: [
@@ -5818,12 +6438,16 @@ class TxnFormScreen extends StatefulWidget {
   final Bill? bill; // دفع فاتورة
   final String? billMonth;
   final String? presetPersonId;
+
   /// v6: بسجّل المصروف ده لتليفون تاني (من أماكنه)
   final String? forName;
+
   /// v9: عملية جاهزة للمراجعة (متكرر/قسط/جمعية/تحويش/أمانة) — مش بتتسجل غير بـ «سجّل»
   final Txn? prefill;
+
   /// v9: سطر توضيح فوق (مثلاً «قسط جمعية الشغل • مارس»)
   final String? contextLine;
+
   /// v9: من اختصار «🎤 قول» — يفتح السماع على طول
   final bool autoVoice;
   const TxnFormScreen({
@@ -5865,6 +6489,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
   bool typingCat = false; // «✏️ اكتب بند جديد»
   final catCtl = TextEditingController();
   String? amountErr, placeErr, toErr, groupErr, catErr, personErr, itemsErr;
+
   /// «تفاصيل الصرف»: كل صف = اسم + مبلغ اختياري
   final List<({TextEditingController name, TextEditingController amount})> itemRows = [];
   // v7: اللي اتملى بالصوت (للمراجعة)
@@ -5877,6 +6502,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
   late final String txnId;
   Txn? get base => widget.existing ?? widget.prefill;
   bool get isBillType => type == tBill || type == tTrustPay;
+
   /// فاتورة مربوطة (ينفع تبقى من فلوسي أو من أمانة حد)
   bool get canBeMine => widget.bill != null || (base?.billId ?? '').isNotEmpty || widget.type == tBill;
   bool get isTrustType => type == tTrustIn || type == tTrustPay || type == tTrustBack;
@@ -6034,9 +6660,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
       amountErr = (amt == null || amt <= 0) ? 'اكتب المبلغ' : null;
       placeErr = placeId == null ? 'لازم تختار المكان' : null;
       toErr = type == tTransfer
-          ? (toPlaceId == null
-              ? 'اختار المكان اللي الفلوس رايحة له'
-              : (toPlaceId == placeId ? 'لازم مكانين مختلفين' : null))
+          ? (toPlaceId == null ? 'اختار المكان اللي الفلوس رايحة له' : (toPlaceId == placeId ? 'لازم مكانين مختلفين' : null))
           : null;
       groupErr = null; // v16: النوع والبند مش إجباري في المصروف
       catErr = (type == tWithdraw && withdrawOnItem && category.isEmpty)
@@ -6058,9 +6682,8 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
       category: type == tExpense || type == tBill || type == tTrustPay || (type == tWithdraw && withdrawOnItem)
           ? category
           : (base?.category ?? ''),
-      personId: (type == tExpense || type == tAdvance || type == tRepay || type == tWithdraw || type == tBill || isTrustType)
-          ? personId
-          : '',
+      personId:
+          (type == tExpense || type == tAdvance || type == tRepay || type == tWithdraw || type == tBill || isTrustType) ? personId : '',
       billId: widget.bill?.id ?? base?.billId ?? '',
       billMonth: widget.billMonth ?? base?.billMonth ?? '',
       note: noteCtl.text.trim(),
@@ -6073,8 +6696,8 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
     );
     // تحذير بس (مش منع) لو الأصناف أكبر من المبلغ
     if (t.itemsSum > t.amount) {
-      final go = await confirmDialog(context, 'الأصناف أكبر من المبلغ',
-          'مجموع الأصناف: ${egp(t.itemsSum)}\nالمبلغ: ${egp(t.amount)}\n\nتسجّل برضه؟',
+      final go = await confirmDialog(
+          context, 'الأصناف أكبر من المبلغ', 'مجموع الأصناف: ${egp(t.itemsSum)}\nالمبلغ: ${egp(t.amount)}\n\nتسجّل برضه؟',
           yes: 'سجّل برضه', no: 'ارجع');
       if (!go) return;
       if (!mounted) return;
@@ -6082,16 +6705,14 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
     // تحذير بس (مش منع) لو مكان هيبقى بالسالب
     final warn = d.negativeWarnings(t, replacingId: widget.existing?.id, hideAmounts: balanceGuard.enabled);
     if (warn.isNotEmpty) {
-      final go = await confirmDialog(context, 'الرصيد هيبقى بالسالب',
-          '${warn.join('\n')}\n\nتسجّل برضه؟',
-          yes: 'سجّل برضه', no: 'ارجع');
+      final go = await confirmDialog(context, 'الرصيد هيبقى بالسالب', '${warn.join('\n')}\n\nتسجّل برضه؟', yes: 'سجّل برضه', no: 'ارجع');
       if (!go) return;
     }
     if (type == tRepay) {
       final rem = d.advanceRemaining(personId) + (widget.existing?.type == tRepay ? widget.existing!.amount : 0);
       if (amt > rem && mounted) {
-        final go = await confirmDialog(context, 'المبلغ أكبر من الباقي',
-            'الباقي على ${d.personName(personId)}: ${egp(rem)}\nالرد: ${egp(amt)}\n\nتسجّل برضه؟',
+        final go = await confirmDialog(
+            context, 'المبلغ أكبر من الباقي', 'الباقي على ${d.personName(personId)}: ${egp(rem)}\nالرد: ${egp(amt)}\n\nتسجّل برضه؟',
             yes: 'سجّل برضه', no: 'ارجع');
         if (!go) return;
       }
@@ -6201,9 +6822,9 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
               side: BorderSide(color: C.gold.withValues(alpha: 0.7)),
             ),
             onPressed: openVoice,
-            icon: const Icon(Icons.mic_rounded, color: C.gold),
+            icon: Icon(Icons.mic_rounded, color: C.gold),
             label: Text(voiceText == null ? 'قول المصروف بصوتك' : 'زوّد حاجة تانية بصوتك',
-                style: const TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+                style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
           ),
           if (voiceText != null)
             Container(
@@ -6218,21 +6839,23 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
                 Text('اللي اتقال: «$voiceText»', style: const TextStyle(fontWeight: FontWeight.w700, height: 1.4)),
                 if (voiceFilled.isNotEmpty) ...[
                   const SizedBox(height: 6),
-                  Text('اتملى: ${voiceFilled.join('، ')}', style: const TextStyle(color: C.emerald, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  Text('اتملى: ${voiceFilled.join('، ')}', style: TextStyle(color: C.emerald, fontSize: 12.5, fontWeight: FontWeight.w700)),
                 ],
                 if (voiceMissing.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text('ما اتفهمش: ${voiceMissing.join('، ')}', style: const TextStyle(color: C.gold, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  Text('ما اتفهمش: ${voiceMissing.join('، ')}',
+                      style: TextStyle(color: C.gold, fontSize: 12.5, fontWeight: FontWeight.w700)),
                 ],
                 const SizedBox(height: 4),
-                const Text('راجع الخانات وعدّل اللي محتاج، وبعدين دوس «سجّل». مفيش حاجة بتتسجل لوحدها.',
+                Text('راجع الخانات وعدّل اللي محتاج، وبعدين دوس «سجّل». مفيش حاجة بتتسجل لوحدها.',
                     style: TextStyle(color: C.muted, fontSize: 12)),
               ]),
             ),
         ]),
       );
 
-  Widget chips(List<String> items, String sel, ValueChanged<String> on, {Color color = C.gold}) => Wrap(
+  Widget chips(List<String> items, String sel, ValueChanged<String> on, {Color? color}) => _chipsWrap(items, sel, on, color ?? C.gold);
+  Widget _chipsWrap(List<String> items, String sel, ValueChanged<String> on, Color color) => Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
@@ -6280,12 +6903,12 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             }),
           ),
         ChoiceChip(
-          avatar: const Icon(Icons.edit_rounded, size: 16, color: C.gold),
+          avatar: Icon(Icons.edit_rounded, size: 16, color: C.gold),
           label: const Text('اكتب بند جديد'),
           selected: typingCat,
           selectedColor: C.gold.withValues(alpha: 0.25),
           side: BorderSide(color: typingCat ? C.gold : C.gold.withValues(alpha: 0.5)),
-          labelStyle: const TextStyle(fontWeight: FontWeight.w800, color: C.gold),
+          labelStyle: TextStyle(fontWeight: FontWeight.w800, color: C.gold),
           showCheckmark: false,
           onSelected: (_) => startTypingCat(),
         ),
@@ -6304,7 +6927,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
                 ? 'موجود قبل كده باسم «$existing» — هيتسجل عليه (مش هيتكرر)'
                 : 'هيتحفظ لوحده في بنود «$group» ويطلعلك المرة الجاية',
             helperMaxLines: 2,
-            prefixIcon: const Icon(Icons.edit_note_rounded, color: C.gold),
+            prefixIcon: Icon(Icons.edit_note_rounded, color: C.gold),
           ),
         ),
       ],
@@ -6327,26 +6950,26 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
               child: ListView(shrinkWrap: true, children: [
                 if (allowMine)
                   ListTile(
-                      leading: const Icon(Icons.account_balance_wallet_rounded, color: C.gold),
+                      leading: Icon(Icons.account_balance_wallet_rounded, color: C.gold),
                       title: const Text('فلوسي انا', style: TextStyle(fontWeight: FontWeight.w700)),
                       onTap: () => Navigator.pop(c, '')),
                 for (final p in d.trustPersons)
                   ListTile(
-                    leading: const Icon(Icons.volunteer_activism_rounded, color: C.emerald),
+                    leading: Icon(Icons.volunteer_activism_rounded, color: C.emerald),
                     title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text(trustBalText(d.trustBalance(p.id)), style: const TextStyle(color: C.muted, fontSize: 12)),
+                    subtitle: Text(trustBalText(d.trustBalance(p.id)), style: TextStyle(color: C.muted, fontSize: 12)),
                     onTap: () => Navigator.pop(c, p.id),
                   ),
                 for (final p in d.people.where((p) => !d.isTrustPerson(p.id)))
                   ListTile(
-                    leading: const Icon(Icons.person_outline_rounded, color: C.muted),
+                    leading: Icon(Icons.person_outline_rounded, color: C.muted),
                     title: Text(p.name),
-                    subtitle: const Text('من قايمة الناس', style: TextStyle(color: C.muted, fontSize: 12)),
+                    subtitle: Text('من قايمة الناس', style: TextStyle(color: C.muted, fontSize: 12)),
                     onTap: () => Navigator.pop(c, p.id),
                   ),
                 ListTile(
-                  leading: const Icon(Icons.person_add_alt_1_rounded, color: C.gold),
-                  title: const Text('اكتب اسم جديد', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),
+                  leading: Icon(Icons.person_add_alt_1_rounded, color: C.gold),
+                  title: Text('اكتب اسم جديد', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),
                   onTap: () => Navigator.pop(c, '__new__'),
                 ),
               ]),
@@ -6381,7 +7004,8 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             : 'رصيده معاك دلوقتي ${balanceGuard.text(bal)}';
       } else {
         final after = bal - amt;
-        info = '${trustBalText(bal)}${amt > 0 ? (after < 0 ? ' • بعد الدفع: ليك عنده ${balanceGuard.text(-after)} (بتتسجل كاملة عادي)' : ' • بعد الدفع: ${balanceGuard.text(after)}') : ''}';
+        info =
+            '${trustBalText(bal)}${amt > 0 ? (after < 0 ? ' • بعد الدفع: ليك عنده ${balanceGuard.text(-after)} (بتتسجل كاملة عادي)' : ' • بعد الدفع: ${balanceGuard.text(after)}') : ''}';
       }
     }
     final mineOk = isBillType && canBeMine;
@@ -6393,10 +7017,11 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
         icon: Icon(trustPid.isEmpty ? Icons.account_balance_wallet_rounded : Icons.volunteer_activism_rounded),
         label: Text(trustPid.isEmpty ? (mineOk ? 'فلوسي انا' : 'اختار الشخص') : 'أمانة ${d.personName(trustPid)}'),
       ),
-      if (info.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(info, style: const TextStyle(color: C.emerald, fontSize: 12.5))),
+      if (info.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text(info, style: TextStyle(color: C.emerald, fontSize: 12.5))),
       if (trustPid.isNotEmpty && type != tTrustIn)
-        const Text('مش بتتحسب من صرفك ولا في الميزانية والرسوم — بتتخصم من فلوسه هو.', style: TextStyle(color: C.muted, fontSize: 11.5)),
-      if (personErr != null && trustPid.isEmpty) Text(personErr!, style: const TextStyle(color: C.red, fontSize: 12)),
+        Text('مش بتتحسب من صرفك ولا في الميزانية والرسوم — بتتخصم من فلوسه هو.', style: TextStyle(color: C.muted, fontSize: 11.5)),
+      if (personErr != null && trustPid.isEmpty) Text(personErr!, style: TextStyle(color: C.red, fontSize: 12)),
     ]);
   }
 
@@ -6499,7 +7124,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
         Expanded(child: Text(status, style: TextStyle(fontWeight: FontWeight.w900, color: c, fontSize: 15))),
         IconButton(
           tooltip: 'شيله',
-          icon: const Icon(Icons.close_rounded, size: 18, color: C.muted),
+          icon: Icon(Icons.close_rounded, size: 18, color: C.muted),
           onPressed: () => setState(() {
             shopCtl.clear();
             shopOpen = false;
@@ -6526,8 +7151,8 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             ReceiptPhoto(name: photo),
             TextButton.icon(
                 onPressed: () => setState(() => photo = ''),
-                icon: const Icon(Icons.close_rounded, color: C.red),
-                label: const Text('شيل الصورة', style: TextStyle(color: C.red))),
+                icon: Icon(Icons.close_rounded, color: C.red),
+                label: Text('شيل الصورة', style: TextStyle(color: C.red))),
           ] else
             Row(children: [
               Expanded(
@@ -6542,7 +7167,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
                       icon: const Icon(Icons.photo_library_rounded),
                       label: const Text('من المعرض'))),
             ]),
-          const Text('الصورة بتفضل على التليفون ده بس (مش بتتبعت في النسخة)', style: TextStyle(color: C.muted, fontSize: 11)),
+          Text('الصورة بتفضل على التليفون ده بس (مش بتتبعت في النسخة)', style: TextStyle(color: C.muted, fontSize: 11)),
         ]),
       );
 
@@ -6575,23 +7200,22 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
               child: ListView(shrinkWrap: true, children: [
                 if (familyOnly)
                   ListTile(
-                    leading: const Icon(Icons.block_rounded, color: C.muted),
+                    leading: Icon(Icons.block_rounded, color: C.muted),
                     title: const Text('مش لحد معين'),
                     onTap: () => Navigator.pop(c, ''),
                   ),
                 for (final p in list)
                   ListTile(
-                    leading: Icon(p.child ? Icons.child_care_rounded : Icons.person_rounded,
-                        color: p.child ? C.gold : C.emerald),
+                    leading: Icon(p.child ? Icons.child_care_rounded : Icons.person_rounded, color: p.child ? C.gold : C.emerald),
                     title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: (type == tAdvance || type == tRepay)
-                        ? Text('الباقي عليه: ${egp(d.advanceRemaining(p.id))}', style: const TextStyle(color: C.muted))
+                        ? Text('الباقي عليه: ${egp(d.advanceRemaining(p.id))}', style: TextStyle(color: C.muted))
                         : null,
                     onTap: () => Navigator.pop(c, p.id),
                   ),
                 ListTile(
-                  leading: const Icon(Icons.person_add_alt_1_rounded, color: C.gold),
-                  title: const Text('اكتب اسم جديد', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),
+                  leading: Icon(Icons.person_add_alt_1_rounded, color: C.gold),
+                  title: Text('اكتب اسم جديد', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),
                   onTap: () => Navigator.pop(c, '__new__'),
                 ),
               ]),
@@ -6603,8 +7227,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
     if (r == null) return;
     if (r == '__new__') {
       if (!mounted) return;
-      final n = await askText(context, familyOnly ? 'اسم فرد الأسرة' : 'اسم الشخص',
-          hint: 'هيتحفظ ويطلعلك في الاختيارات المرة الجاية');
+      final n = await askText(context, familyOnly ? 'اسم فرد الأسرة' : 'اسم الشخص', hint: 'هيتحفظ ويطلعلك في الاختيارات المرة الجاية');
       if (n == null) return;
       // لو الاسم موجود قبل كده بيتختار هو (مش بيتكرر)
       final p = d.findOrAddPerson(n, family: familyOnly);
@@ -6629,7 +7252,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
     final sugg = d.itemNames.reversed.where((x) => !used.contains(normalizeAr(x))).take(16).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SectionTitle('تفاصيل الصرف (اختياري)'),
-      const Text('اكتب الأصناف اللي اتصرفت (عيش، زيت…) — المبلغ لكل صنف اختياري. تقدر تدوّر عليها بعدين من «العمليات».',
+      Text('اكتب الأصناف اللي اتصرفت (عيش، زيت…) — المبلغ لكل صنف اختياري. تقدر تدوّر عليها بعدين من «العمليات».',
           style: TextStyle(color: C.muted, fontSize: 12)),
       const SizedBox(height: 8),
       for (var i = 0; i < itemRows.length; i++)
@@ -6658,7 +7281,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             ),
             IconButton(
               tooltip: 'شيل الصنف',
-              icon: const Icon(Icons.close_rounded, color: C.muted),
+              icon: Icon(Icons.close_rounded, color: C.muted),
               onPressed: () => setState(() {
                 final r = itemRows.removeAt(i);
                 r.name.dispose();
@@ -6673,7 +7296,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
           child: Wrap(spacing: 6, runSpacing: 6, children: [
             for (final x in sugg)
               ActionChip(
-                avatar: const Icon(Icons.add_rounded, size: 16, color: C.gold),
+                avatar: Icon(Icons.add_rounded, size: 16, color: C.gold),
                 label: Text(x),
                 onPressed: () => setState(() {
                   // لو في صف فاضي يتملي هو، لو لأ صف جديد
@@ -6691,8 +7314,8 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
         alignment: AlignmentDirectional.centerStart,
         child: TextButton.icon(
           onPressed: () => setState(() => addItemRow()),
-          icon: const Icon(Icons.add_circle_outline_rounded, color: C.gold),
-          label: const Text('ضيف صنف', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+          icon: Icon(Icons.add_circle_outline_rounded, color: C.gold),
+          label: Text('ضيف صنف', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
         ),
       ),
       if (n > 0)
@@ -6711,7 +7334,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
           ),
         ),
       if (itemsErr != null)
-        Padding(padding: const EdgeInsets.only(top: 4), child: Text(itemsErr!, style: const TextStyle(color: C.red, fontSize: 12))),
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text(itemsErr!, style: TextStyle(color: C.red, fontSize: 12))),
     ]);
   }
 
@@ -6732,10 +7355,10 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
           if (editing)
             IconButton(
               tooltip: 'مسح',
-              icon: const Icon(Icons.delete_outline_rounded, color: C.red),
+              icon: Icon(Icons.delete_outline_rounded, color: C.red),
               onPressed: () async {
-                final ok = await confirmDialog(context, 'مسح العملية؟',
-                    '${kTypeLabels[type]} ${balanceGuard.txn(widget.existing!)}\nالرصيد هيرجع زي ما كان.',
+                final ok = await confirmDialog(
+                    context, 'مسح العملية؟', '${kTypeLabels[type]} ${balanceGuard.txn(widget.existing!)}\nالرصيد هيرجع زي ما كان.',
                     yes: 'امسح', danger: true);
                 if (ok && context.mounted) Navigator.pop(context, const TxnFormResult(deleted: true));
               },
@@ -6819,12 +7442,15 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
         ],
         if (type == tExpense) ...[
           const SectionTitle('النوع (اختياري)'),
-          chips(kGroups, group, (g) => setState(() {
-                group = group == g ? '' : g; // دوسة تانية تشيل الاختيار
-                category = '';
-                groupErr = null;
-              })),
-          if (groupErr != null) Text(groupErr!, style: const TextStyle(color: C.red, fontSize: 12)),
+          chips(
+              kGroups,
+              group,
+              (g) => setState(() {
+                    group = group == g ? '' : g; // دوسة تانية تشيل الاختيار
+                    category = '';
+                    groupErr = null;
+                  })),
+          if (groupErr != null) Text(groupErr!, style: TextStyle(color: C.red, fontSize: 12)),
         ],
         if (type == tWithdraw) ...[
           const SizedBox(height: 12),
@@ -6832,28 +7458,31 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             contentPadding: EdgeInsets.zero,
             value: withdrawOnItem,
             title: const Text('أحسبه على بند؟', style: TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: const Text('اختياري — لو لأ بيتحسب «سحب» لوحده في ملخص الشهر',
-                style: TextStyle(color: C.muted, fontSize: 12)),
+            subtitle: Text('اختياري — لو لأ بيتحسب «سحب» لوحده في ملخص الشهر', style: TextStyle(color: C.muted, fontSize: 12)),
             onChanged: (v) => setState(() {
               withdrawOnItem = v;
               if (v && group.isEmpty) group = kGroupPersonal;
             }),
           ),
-          if (withdrawOnItem) chips(kGroups, group, (g) => setState(() {
-                group = g;
-                category = '';
-              })),
+          if (withdrawOnItem)
+            chips(
+                kGroups,
+                group,
+                (g) => setState(() {
+                      group = g;
+                      category = '';
+                    })),
         ],
         if (type == tExpense || (type == tWithdraw && withdrawOnItem)) ...[
           SectionTitle(type == tExpense ? 'البند (اختياري)' : 'البند'),
           categoryPicker(cats),
-          if (catErr != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(catErr!, style: const TextStyle(color: C.red, fontSize: 12))),
+          if (catErr != null)
+            Padding(padding: const EdgeInsets.only(top: 4), child: Text(catErr!, style: TextStyle(color: C.red, fontSize: 12))),
         ],
         if (type == tTrustPay && widget.bill == null && (base?.billId ?? '').isEmpty) ...[
           const SectionTitle('دفعت إيه؟ (اسم الفاتورة)'),
           Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final x in d.billNames.take(14))
-              ActionChip(label: Text(x), onPressed: () => setState(() => catCtl.text = x)),
+            for (final x in d.billNames.take(14)) ActionChip(label: Text(x), onPressed: () => setState(() => catCtl.text = x)),
           ]),
           const SizedBox(height: 6),
           TextField(controller: catCtl, decoration: const InputDecoration(labelText: 'مثلاً كهربا ماما (اختياري)')),
@@ -6874,7 +7503,7 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
             icon: const Icon(Icons.person_rounded),
             label: Text(personId.isEmpty ? 'اختار الشخص' : '${d.personName(personId)} • الباقي ${egp(d.advanceRemaining(personId))}'),
           ),
-          if (personErr != null) Text(personErr!, style: const TextStyle(color: C.red, fontSize: 12)),
+          if (personErr != null) Text(personErr!, style: TextStyle(color: C.red, fontSize: 12)),
         ],
         if (itemsAllowed) itemsSection(),
         const SectionTitle('اليوم'),
@@ -6938,12 +7567,12 @@ class _TxnFormScreenState extends State<TxnFormScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          FilledButton.icon(
-            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
-            onPressed: save,
-            icon: const Icon(Icons.check_rounded),
-            label: Text(editing ? 'حفظ التعديل' : 'سجّل', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-          ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+              onPressed: save,
+              icon: const Icon(Icons.check_rounded),
+              label: Text(editing ? 'حفظ التعديل' : 'سجّل', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
           ]),
         ),
       ),
@@ -6988,10 +7617,12 @@ class _RootScreenState extends State<RootScreen> {
         setState(() => data = d);
       });
     }
-    return HomeShell(data: data!, onReplace: (d) async {
-      await Store.save(d);
-      setState(() => data = d);
-    });
+    return HomeShell(
+        data: data!,
+        onReplace: (d) async {
+          await Store.save(d);
+          setState(() => data = d);
+        });
   }
 }
 
@@ -7050,7 +7681,8 @@ class _SetupScreenState extends State<SetupScreen> {
           const SizedBox(height: 22),
           const Text('أهلاً! سمّي التليفون ده', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          const Text('كل تليفون ليه أرصدته لوحده، والتليفونين بيبعتوا نسخهم لبعض في أي وقت عشان يطلع إجمالي الصرف. '
+          Text(
+              'كل تليفون ليه أرصدته لوحده، والتليفونين بيبعتوا نسخهم لبعض في أي وقت عشان يطلع إجمالي الصرف. '
               'الاسم ده هو اللي هيظهر على التليفون التاني.',
               style: TextStyle(color: C.muted)),
           const SizedBox(height: 8),
@@ -7085,7 +7717,7 @@ class _SetupScreenState extends State<SetupScreen> {
               icon: const Icon(Icons.playlist_add_rounded),
               label: const Text('عندك ملف قوايم من التليفون التاني؟ ابدأ بيه'),
             ),
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text('اختياري: الأسرة والبنود والفواتير بتيجي جاهزة، والأرصدة بتبدأ صفر.',
                   style: TextStyle(color: C.muted, fontSize: 12)),
@@ -7105,19 +7737,31 @@ class _SetupScreenState extends State<SetupScreen> {
                 child: ListTile(
                   tileColor: C.card,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  leading: const Icon(Icons.backup_rounded, color: C.emerald),
+                  leading: Icon(Icons.backup_rounded, color: C.emerald),
                   title: Text(b.label, style: const TextStyle(fontSize: 13)),
+                  subtitle: '${b.json['phoneName'] ?? ''}'.trim().isEmpty
+                      ? null
+                      : Text('من تليفون «${'${b.json['phoneName']}'.trim()}» — اختار نسخة التليفون ده بس',
+                          style: TextStyle(color: C.muted, fontSize: 11.5)),
                   onTap: () async {
                     final ok = await confirmDialog(context, 'ترجّع النسخة دي؟', b.label, yes: 'رجّعها');
                     if (!ok) return;
-                    final d = MoneyData.fromJson(b.json);
+                    MoneyData d;
+                    try {
+                      d = MoneyData.fromJson(b.json);
+                    } catch (_) {
+                      if (context.mounted) toast(context, 'الملف ده بايظ — ماقدرناش نقراه', bad: true);
+                      return;
+                    }
                     if (d.role.isEmpty) d.role = 'main';
+                    await restorePhotosOf(b);
                     await widget.onDone(d);
                   },
                 ),
               ),
           const SizedBox(height: 16),
-          const Text('التطبيق بيحفظ نسخة تلقائي كل يوم في فولدر «A2R Money/Backups» (آخر ١٤ يوم). '
+          Text(
+              'التطبيق بيحفظ نسخة تلقائي كل يوم في فولدر «A2R Money/Backups» (آخر ١٤ يوم). '
               'لما تمسح التطبيق وتنزله تاني دوس «رجّعها».',
               style: TextStyle(color: C.muted, fontSize: 12)),
         ]),
@@ -7138,7 +7782,7 @@ class BrandHeader extends StatelessWidget {
         height: 46 * s,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          gradient: const LinearGradient(colors: [C.gold, C.goldDeep], begin: Alignment.topLeft, end: Alignment.bottomRight),
+          gradient: LinearGradient(colors: [C.gold, C.goldDeep], begin: Alignment.topLeft, end: Alignment.bottomRight),
           border: Border.all(color: const Color(0xFFFFE39A), width: 2 * s),
         ),
         alignment: Alignment.center,
@@ -7155,7 +7799,9 @@ class BrandHeader extends StatelessWidget {
       Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         Text('A2R', style: TextStyle(fontSize: 26 * s, height: 1, fontWeight: FontWeight.w900, color: C.gold, letterSpacing: 1)),
         Text('MONEY', style: TextStyle(fontSize: 12 * s, height: 1.2, fontWeight: FontWeight.w800, color: C.emerald, letterSpacing: 4 * s)),
-        Text('v$kAppVersion', textDirection: TextDirection.ltr, style: TextStyle(fontSize: 10 * s + 1.5, height: 1.3, fontWeight: FontWeight.w600, color: C.muted)),
+        Text('v$kAppVersion',
+            textDirection: TextDirection.ltr,
+            style: TextStyle(fontSize: 10 * s + 1.5, height: 1.3, fontWeight: FontWeight.w600, color: C.muted)),
       ]),
     ]);
   }
@@ -7175,13 +7821,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int tab = 0;
   String month = monthKeyOf(DateTime.now());
   Timer? _backupTimer;
+
   /// بيانات التليفون ده (اللي بتتحفظ)
   MoneyData get own => widget.data;
+
   /// اللي ظاهر على الشاشة: تليفوني، أو التليفون التاني لو بتتفرج عليه
   MoneyData get d => _view ?? widget.data;
   MoneyData? _view;
   String _viewPid = '';
   bool get viewOnly => _view != null;
+
   /// v6: مفتاح الأرقام المخفية (تليفوني غير التليفون التاني)
   String get viewKey => viewOnly ? 'v:$_viewPid:' : '';
   String get viewName => d.badgeName;
@@ -7250,6 +7899,50 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _initShortcuts();
     // v19: يدوّر على تحديث بهدوء أول ما يفتح (مرة كل ~6 ساعات بالكتير)
     WidgetsBinding.instance.addPostFrameCallback((_) => _updCheck());
+    // v23: تذكير «مسجلتش امبارح»
+    _checkMissed();
+  }
+
+  /// v23: الأيام اللي مفيهاش تسجيل من التليفون ده (تظهر جوه التطبيق بس، مرة في اليوم، وتتقفل)
+  List<String> missedDays = const [];
+  String _prevOpen = '';
+
+  Future<void> _checkMissed() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final today = isoDate(DateTime.now());
+      final last = sp.getString(kLastOpenPref) ?? '';
+      var prev = sp.getString('${kLastOpenPref}_prev') ?? '';
+      if (last != today) {
+        prev = last;
+        await sp.setString('${kLastOpenPref}_prev', prev);
+        await sp.setString(kLastOpenPref, today);
+      }
+      _prevOpen = prev;
+      if (sp.getString(kMissedPref) == today) return; // اتقفل النهارده
+      _recomputeMissed();
+    } catch (_) {}
+  }
+
+  void _recomputeMissed() {
+    final days =
+        missedRecordDays(recordedDays: own.txns.where((t) => !t.byOther).map((t) => t.date), today: DateTime.now(), lastOpen: _prevOpen);
+    if (mounted) setState(() => missedDays = days);
+  }
+
+  Future<void> dismissMissed() async {
+    setState(() => missedDays = const []);
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString(kMissedPref, isoDate(DateTime.now()));
+    } catch (_) {}
+  }
+
+  /// دوسة على يوم ← عملية جديدة بتاريخ اليوم ده (وانت اللي بتدوس «سجّل»)
+  Future<void> recordForDay(String day) async {
+    await openForm(tExpense,
+        prefill: Txn(id: newId('tx'), type: tExpense, amount: 0, date: day, placeId: ''), contextLine: 'تسجيل ليوم ${arDayLong(day)}');
+    if (missedDays.isNotEmpty) _recomputeMissed();
   }
 
   void _updCheck() {
@@ -7288,7 +7981,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     // v6: أي رقم رصيد باين يتخبى لما التطبيق يروح الخلفية
     if (s != AppLifecycleState.resumed) balanceGuard.hideAll();
-    if (s == AppLifecycleState.resumed) _updCheck();
+    if (s == AppLifecycleState.resumed) {
+      _updCheck();
+      _checkMissed(); // v23: لو اليوم اتغير والتطبيق لسه مفتوح
+    }
     if (s == AppLifecycleState.paused) {
       _backupTimer?.cancel();
       writeAutoBackup(own);
@@ -7299,6 +7995,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final d = own;
     if (await hasSharedStorageAccess()) {
       await writeAutoBackup(d);
+      await migratePrivatePhotosIfPossible();
       return;
     }
     if (!mounted) return;
@@ -7312,6 +8009,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (ok) {
       await getAppFolder(requestPermissions: true);
       await writeAutoBackup(d);
+      await migratePrivatePhotosIfPossible();
     }
   }
 
@@ -7322,6 +8020,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _backupTimer?.cancel();
     _backupTimer = Timer(const Duration(seconds: 4), () => writeAutoBackup(d));
     if (d.remindersOn) Notifier.scheduleSoon(d);
+    if (missedDays.isNotEmpty) _recomputeMissed();
     if (mounted) setState(() {});
   }
 
@@ -7375,7 +8074,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       await persist();
       if (mounted) {
         final t = r.saved!;
-        toast(context,
+        toast(
+            context,
             balanceGuard.enabled
                 ? '${kTypeLabels[t.type]} ${balanceGuard.txn(t)} • ${d.placeName(t.placeId)}'
                 : '${kTypeLabels[t.type]} ${egp(t.amount)} • ${d.placeName(t.placeId)} دلوقتي ${egp(d.balanceOf(t.placeId))}');
@@ -7402,8 +8102,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       }
       final f = File('${out.path}/$kTransferFilePrefix${t.date}_${t.id.substring(max(0, t.id.length - 8))}.json');
       await f.writeAsString(jsonEncode(d.transferPayload(t)), flush: true);
-      await Share.shareXFiles([XFile(f.path, mimeType: 'application/json')],
-          text: 'A2R Money — تحويل ${egp(t.amount)} للتليفون التاني');
+      await Share.shareXFiles([XFile(f.path, mimeType: 'application/json')], text: 'A2R Money — تحويل ${egp(t.amount)} للتليفون التاني');
     } catch (e) {
       if (mounted) toast(context, 'الملف ماتبعتش: $e', bad: true);
     }
@@ -7424,10 +8123,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('تحويلات من ${d.otherName}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            const Text('من واتساب و Download — افتح الملف في الشات مرة الأول عشان يتنزل', style: TextStyle(color: C.muted, fontSize: 12)),
+            Text('من واتساب و Download — افتح الملف في الشات مرة الأول عشان يتنزل', style: TextStyle(color: C.muted, fontSize: 12)),
             const SizedBox(height: 10),
             if (files.isEmpty)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.all(16),
                 child: Text('مفيش ملفات تحويل. خلي التليفون التاني يسجّل «حوّل فلوس» ويبعت الملف على واتساب.',
                     style: TextStyle(color: C.muted)),
@@ -7436,15 +8135,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: ListView(shrinkWrap: true, children: [
                 for (final f in files)
                   ListTile(
-                    leading: Icon(Icons.install_mobile_rounded,
-                        color: d.hasReceivedTransfer('${f.json['id']}') ? C.muted : C.emerald),
+                    leading: Icon(Icons.install_mobile_rounded, color: d.hasReceivedTransfer('${f.json['id']}') ? C.muted : C.emerald),
                     title: Text(f.label, style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text(
                         [
                           'من ${f.json['fromPhoneName'] ?? d.otherName}',
                           if ('${f.json['note'] ?? ''}'.trim().isNotEmpty) '${f.json['note']}',
                         ].join(' • '),
-                        style: const TextStyle(color: C.muted, fontSize: 12)),
+                        style: TextStyle(color: C.muted, fontSize: 12)),
                     onTap: () => Navigator.pop(c, f),
                   ),
               ]),
@@ -7480,13 +8178,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             _phoneChoice(c, '', '${own.badgeName} (ده)', 'تليفونك — تقدر تسجّل وتعدّل', !viewOnly, C.gold),
             for (final p in ps) ...[
               const SizedBox(height: 8),
-              _phoneChoice(c, p.id, p.label,
-                  'آخر نسخة: ${fmtStamp(p.at)}${p.partial ? ' • نسخة قديمة' : ''} — فرجة بس', _viewPid == p.id, C.blue),
+              _phoneChoice(
+                  c, p.id, p.label, 'آخر نسخة: ${fmtStamp(p.at)}${p.partial ? ' • نسخة قديمة' : ''} — فرجة بس', _viewPid == p.id, C.blue),
             ],
             if (ps.isEmpty) ...[
               const SizedBox(height: 12),
-              const Text('لسه ماستلمتش نسخة من التليفون التاني — دوس تحديث',
-                  textAlign: TextAlign.center, style: TextStyle(color: C.muted)),
+              Text('لسه ماستلمتش نسخة من التليفون التاني — دوس تحديث', textAlign: TextAlign.center, style: TextStyle(color: C.muted)),
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: () => Navigator.pop(c, '#sync'),
@@ -7519,7 +8216,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         tileColor: selected ? color.withValues(alpha: 0.10) : null,
         leading: Icon(id.isEmpty ? Icons.phone_android_rounded : Icons.visibility_rounded, color: color),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
-        subtitle: Text(sub, style: const TextStyle(color: C.muted, fontSize: 12)),
+        subtitle: Text(sub, style: TextStyle(color: C.muted, fontSize: 12)),
         trailing: selected ? Icon(Icons.check_circle_rounded, color: color) : null,
         onTap: () => Navigator.pop(c, id),
       );
@@ -7533,59 +8230,65 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       builder: (c) => SafeArea(
         child: SingleChildScrollView(
           child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (!isBalanceTxn(t.type))
-              Text('${kTypeLabels[t.type] ?? t.type} • ${egp(t.amount)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))
-            else
-              Row(children: [
-                Text('${kTypeLabels[t.type] ?? t.type} • ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                MaskedAmount(keyId: 'txn:${t.id}', places: txnPlaces(t), text: egp(t.amount), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              ]),
-            const SizedBox(height: 8),
-            Text('التاريخ: ${arDateShort(t.date)}', style: const TextStyle(color: C.muted)),
-            if (t.placeId.isNotEmpty) Text('المكان: ${v.placeName(t.placeId)}', style: const TextStyle(color: C.muted)),
-            if (t.toPlaceId.isNotEmpty) Text('لـ: ${v.placeName(t.toPlaceId)}', style: const TextStyle(color: C.muted)),
-            if (t.category.isNotEmpty) Text('البند: ${t.group.isEmpty ? '' : '${t.group} • '}${t.category}', style: const TextStyle(color: C.muted)),
-            if (t.personId.isNotEmpty) Text('الشخص: ${v.personById(t.personId)?.name ?? ''}', style: const TextStyle(color: C.muted)),
-            if (t.note.isNotEmpty) Text('ملاحظة: ${t.note}', style: const TextStyle(color: C.muted)),
-            if (t.items.isNotEmpty) ...[
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (!isBalanceTxn(t.type))
+                Text('${kTypeLabels[t.type] ?? t.type} • ${egp(t.amount)}',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))
+              else
+                Row(children: [
+                  Text('${kTypeLabels[t.type] ?? t.type} • ', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                  MaskedAmount(
+                      keyId: 'txn:${t.id}',
+                      places: txnPlaces(t),
+                      text: egp(t.amount),
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                ]),
               const SizedBox(height: 8),
-              const Text('تفاصيل الصرف', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
-              for (final it in t.items)
-                Row(children: [
-                  Expanded(child: Text('• ${it.name}')),
-                  Text(it.amount == null ? '—' : egp(it.amount!), style: const TextStyle(fontWeight: FontWeight.w700)),
-                ]),
-              if (t.itemsRemainder > 0)
-                Row(children: [
-                  const Expanded(child: Text('• من غير تفصيل', style: TextStyle(color: C.muted))),
-                  Text(egp(t.itemsRemainder), style: const TextStyle(color: C.muted)),
-                ]),
-            ],
-            if (t.byOther) ...[
-              const SizedBox(height: 10),
-              AuthorChip(t: t),
-            ],
-            if (t.photo.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              ReceiptPhoto(name: t.photo),
-            ],
-            const SizedBox(height: 12),
-            if (t.pending && t.authorId == own.phoneId)
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: C.red, foregroundColor: Colors.white),
-                onPressed: () {
-                  Navigator.pop(c);
-                  deletePeerEntry(t);
-                },
-                icon: const Icon(Icons.delete_outline_rounded),
-                label: const Text('امسحه (لسه ماوصلش)'),
-              )
-            else
-              Text('ده ${phoneWord(viewName)} — التعديل من عليه هو', style: const TextStyle(color: C.blue, fontWeight: FontWeight.w700)),
-          ]),
-        ),
+              Text('التاريخ: ${arDateShort(t.date)}', style: TextStyle(color: C.muted)),
+              if (t.placeId.isNotEmpty) Text('المكان: ${v.placeName(t.placeId)}', style: TextStyle(color: C.muted)),
+              if (t.toPlaceId.isNotEmpty) Text('لـ: ${v.placeName(t.toPlaceId)}', style: TextStyle(color: C.muted)),
+              if (t.category.isNotEmpty)
+                Text('البند: ${t.group.isEmpty ? '' : '${t.group} • '}${t.category}', style: TextStyle(color: C.muted)),
+              if (t.personId.isNotEmpty) Text('الشخص: ${v.personById(t.personId)?.name ?? ''}', style: TextStyle(color: C.muted)),
+              if (t.note.isNotEmpty) Text('ملاحظة: ${t.note}', style: TextStyle(color: C.muted)),
+              if (t.items.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('تفاصيل الصرف', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+                for (final it in t.items)
+                  Row(children: [
+                    Expanded(child: Text('• ${it.name}')),
+                    Text(it.amount == null ? '—' : egp(it.amount!), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ]),
+                if (t.itemsRemainder > 0)
+                  Row(children: [
+                    Expanded(child: Text('• من غير تفصيل', style: TextStyle(color: C.muted))),
+                    Text(egp(t.itemsRemainder), style: TextStyle(color: C.muted)),
+                  ]),
+              ],
+              if (t.byOther) ...[
+                const SizedBox(height: 10),
+                AuthorChip(t: t),
+              ],
+              if (t.photo.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ReceiptPhoto(name: t.photo),
+              ],
+              const SizedBox(height: 12),
+              if (t.pending && t.authorId == own.phoneId)
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: C.red, foregroundColor: Colors.white),
+                  onPressed: () {
+                    Navigator.pop(c);
+                    deletePeerEntry(t);
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('امسحه (لسه ماوصلش)'),
+                )
+              else
+                Text('ده ${phoneWord(viewName)} — التعديل من عليه هو', style: TextStyle(color: C.blue, fontWeight: FontWeight.w700)),
+            ]),
+          ),
         ),
       ),
     );
@@ -7601,19 +8304,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('ابعت نسختي لـ ${d.otherName}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            const Text('عملياتك + القوايم. التليفون التاني بيبدّل نسختك القديمة بالجديدة — مفيش تكرار، وأرصدته مابتتلمسش.',
+            Text('عملياتك + القوايم. التليفون التاني بيبدّل نسختك القديمة بالجديدة — مفيش تكرار، وأرصدته مابتتلمسش.',
                 style: TextStyle(color: C.muted, fontSize: 12.5)),
             const SizedBox(height: 12),
             ListTile(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: C.line)),
-              leading: const Icon(Icons.all_inclusive_rounded, color: C.gold),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: C.line)),
+              leading: Icon(Icons.all_inclusive_rounded, color: C.gold),
               title: const Text('كل الشهور (أحسن)'),
               onTap: () => Navigator.pop(c, 'all'),
             ),
             const SizedBox(height: 8),
             ListTile(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: C.line)),
-              leading: const Icon(Icons.calendar_month_rounded, color: C.emerald),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: C.line)),
+              leading: Icon(Icons.calendar_month_rounded, color: C.emerald),
               title: Text('${monthLabel(month)} بس'),
               onTap: () => Navigator.pop(c, month),
             ),
@@ -7763,8 +8466,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         return 0;
       }
       if (!mounted) return 0;
-      final remember = await confirmDialog(context, 'المرة الجاية كمان؟',
-          'التحويلات اللي جاية تدخل ${d.placeName(pid)} على طول من غير ما أسألك؟ (تقدر تغيّره من الإعدادات)',
+      final remember = await confirmDialog(
+          context, 'المرة الجاية كمان؟', 'التحويلات اللي جاية تدخل ${d.placeName(pid)} على طول من غير ما أسألك؟ (تقدر تغيّره من الإعدادات)',
           yes: 'آه على طول', no: 'لأ اسألني');
       if (remember) d.transferInPlaceId = pid;
     }
@@ -7883,8 +8586,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Icon(typeIcon(t), color: typeColor(t), size: 30),
                         const SizedBox(height: 6),
-                        Text(t == tToPhone ? 'حوّل لـ ${d.otherName}' : t == tFromPhone ? 'استلم تحويل' : kTypeLabels[t]!, maxLines: 2, overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800)),
+                        Text(
+                            t == tToPhone
+                                ? 'حوّل لـ ${d.otherName}'
+                                : t == tFromPhone
+                                    ? 'استلم تحويل'
+                                    : kTypeLabels[t]!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontWeight: FontWeight.w800)),
                       ]),
                     ),
                   ),
@@ -7940,10 +8651,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ? (tab <= 1
               ? FloatingActionButton.extended(
                   backgroundColor: C.mine,
-                  foregroundColor: Colors.black,
+                  foregroundColor: C.light ? Colors.white : Colors.black,
                   onPressed: openPeerExpense,
                   icon: const Icon(Icons.add_shopping_cart_rounded),
-                  label: Text('مصروف لـ $viewName', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  label: Text('مصروف لـ $viewName',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
                 )
               : null)
           : tab <= 2
@@ -7973,6 +8685,53 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
 // ---------- الرئيسية ----------
 
+/// v23: كارت «مسجلتش امبارح / الأيام اللي فاتت»
+class MissedDaysCard extends StatelessWidget {
+  final _HomeShellState shell;
+  const MissedDaysCard({super.key, required this.shell});
+  @override
+  Widget build(BuildContext context) {
+    final days = shell.missedDays;
+    return Container(
+      key: const ValueKey('missed-card'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: C.gold.withValues(alpha: 0.10),
+        border: Border.all(color: C.gold.withValues(alpha: 0.8), width: 1.2),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.event_busy_rounded, color: C.gold, size: 24),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(missedText(days, DateTime.now()), style: TextStyle(fontWeight: FontWeight.w800, color: C.text, fontSize: 14)),
+          ),
+          IconButton(
+            key: const ValueKey('missed-close'),
+            tooltip: 'اقفل',
+            visualDensity: VisualDensity.compact,
+            onPressed: shell.dismissMissed,
+            icon: Icon(Icons.close_rounded, color: C.muted, size: 20),
+          ),
+        ]),
+        Text('دوس على اليوم عشان تسجّل فيه', style: TextStyle(color: C.muted, fontSize: 12)),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final day in days)
+            ActionChip(
+              key: ValueKey('missed-$day'),
+              avatar: Icon(Icons.add_rounded, size: 18, color: C.gold),
+              label: Text(arDayShort(day)),
+              onPressed: () => shell.recordForDay(day),
+            ),
+        ]),
+      ]),
+    );
+  }
+}
+
 class HomeTab extends StatelessWidget {
   final _HomeShellState shell;
   const HomeTab({super.key, required this.shell});
@@ -7986,6 +8745,7 @@ class HomeTab extends StatelessWidget {
     final due = d.dueBills(mk, DateTime.now());
     final recent = d.monthTxns(mk).take(5).toList();
     return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
+      if (!shell.viewOnly && shell.missedDays.isNotEmpty) MissedDaysCard(shell: shell),
       if (d.isEmptyStart && !shell.viewOnly)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -7999,7 +8759,7 @@ class HomeTab extends StatelessWidget {
                 color: C.gold.withValues(alpha: 0.12),
                 border: Border.all(color: C.gold, width: 1.4),
               ),
-              child: const Row(children: [
+              child: Row(children: [
                 Icon(Icons.account_balance_wallet_rounded, color: C.gold, size: 34),
                 SizedBox(width: 12),
                 Expanded(
@@ -8019,18 +8779,15 @@ class HomeTab extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(26),
-          gradient: const LinearGradient(
-              colors: [Color(0xFF0E5A50), Color(0xFF0A3D3A), Color(0xFF173B2A)],
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft),
+          gradient: LinearGradient(colors: C.hero, begin: Alignment.topRight, end: Alignment.bottomLeft),
           border: Border.all(color: C.gold.withValues(alpha: 0.45)),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 8))],
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: C.light ? 0.08 : 0.35), blurRadius: 18, offset: const Offset(0, 8))],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Text('إجمالي الرصيد', style: TextStyle(color: C.muted, fontWeight: FontWeight.w700)),
+            Text('إجمالي الرصيد', style: TextStyle(color: C.muted, fontWeight: FontWeight.w700)),
             const Spacer(),
-            Text(d.phoneName, style: const TextStyle(color: C.muted, fontSize: 12)),
+            Text(d.phoneName, style: TextStyle(color: C.muted, fontSize: 12)),
           ]),
           const SizedBox(height: 6),
           FittedBox(
@@ -8062,28 +8819,40 @@ class HomeTab extends StatelessWidget {
       ),
       if (!shell.viewOnly) const SizedBox(height: 12),
       if (!shell.viewOnly)
-      Row(children: [
-        for (final t in [tExpense, tWithdraw, tAdd, tTransfer])
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: () => shell.openForm(t),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  decoration: BoxDecoration(
-                      color: C.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.line)),
-                  child: Column(children: [
-                    Icon(typeIcon(t), color: typeColor(t)),
-                    const SizedBox(height: 4),
-                    Text(kTypeLabels[t]!, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  ]),
+        Row(children: [
+          for (final t in [tExpense, tWithdraw, tAdd, tTransfer])
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => shell.openForm(t),
+                  // v23: كروت أكبر، الأيقونة جوه دايرة بلون النوع (زرار «تسجيل» تحت فاضل زي ما هو)
+                  child: Container(
+                    key: ValueKey('home-action-$t'),
+                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+                    decoration: BoxDecoration(
+                        color: C.card,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: typeColor(t).withValues(alpha: 0.45))),
+                    child: Column(children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(color: typeColor(t).withValues(alpha: 0.18), shape: BoxShape.circle),
+                        child: Icon(typeIcon(t), color: typeColor(t), size: 25),
+                      ),
+                      const SizedBox(height: 8),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(kTypeLabels[t]!, maxLines: 1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                      ),
+                    ]),
+                  ),
                 ),
               ),
             ),
-          ),
-      ]),
+        ]),
       if (!shell.viewOnly) HomePlanCards(shell: shell),
       if (due.isNotEmpty) ...[
         const SectionTitle('فواتير لازم تتدفع'),
@@ -8092,12 +8861,11 @@ class HomeTab extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 8),
             child: ListTile(
               tileColor: C.red.withValues(alpha: 0.10),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16), side: BorderSide(color: C.red.withValues(alpha: 0.5))),
-              leading: const Icon(Icons.notifications_active_rounded, color: C.red),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: C.red.withValues(alpha: 0.5))),
+              leading: Icon(Icons.notifications_active_rounded, color: C.red),
               title: Text(b.ownerId.isEmpty ? b.name : '${b.name} • ${d.personName(b.ownerId)}',
                   style: const TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text(billDueText(b, mk), style: const TextStyle(color: C.muted)),
+              subtitle: Text(billDueText(b, mk), style: TextStyle(color: C.muted)),
               trailing: shell.viewOnly
                   ? null
                   : FilledButton(onPressed: () => shell.openForm(tBill, bill: b, billMonth: mk), child: const Text('ادفع')),
@@ -8108,20 +8876,19 @@ class HomeTab extends StatelessWidget {
         const SectionTitle('السلف'),
         ListTile(
           tileColor: C.card,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: C.line)),
-          leading: const Icon(Icons.handshake_rounded, color: C.violet),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: C.line)),
+          leading: Icon(Icons.handshake_rounded, color: C.violet),
           title: const Text('فلوس عند الناس', style: TextStyle(fontWeight: FontWeight.w700)),
-          trailing: Text(egp(d.totalAdvancesOut), style: const TextStyle(fontWeight: FontWeight.w900, color: C.violet)),
+          trailing: Text(egp(d.totalAdvancesOut), style: TextStyle(fontWeight: FontWeight.w900, color: C.violet)),
           onTap: () => shell.goTab(2),
         ),
       ],
-      SectionTitle('آخر العمليات',
-          trailing: TextButton(onPressed: () => shell.goTab(1), child: const Text('الكل'))),
+      SectionTitle('آخر العمليات', trailing: TextButton(onPressed: () => shell.goTab(1), child: const Text('الكل'))),
       if (recent.isEmpty)
         Padding(
           padding: const EdgeInsets.all(20),
           child: Text(shell.viewOnly ? 'مفيش عمليات الشهر ده' : 'لسه مفيش عمليات الشهر ده — دوس «تسجيل» تحت',
-              textAlign: TextAlign.center, style: const TextStyle(color: C.muted)),
+              textAlign: TextAlign.center, style: TextStyle(color: C.muted)),
         ),
       for (final t in recent)
         TxnTile(data: d, t: t, onTap: () => shell.openTxn(t), onLongPress: shell.viewOnly ? null : () => shell.deleteTxn(t)),
@@ -8130,15 +8897,16 @@ class HomeTab extends StatelessWidget {
 
   Widget _mini(String l, String v, Color c, {String? maskKey}) => Container(
         padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: C.shade, borderRadius: BorderRadius.circular(14)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(l, style: const TextStyle(color: C.muted, fontSize: 11.5)),
+          Text(l, style: TextStyle(color: C.muted, fontSize: 11.5)),
           FittedBox(
               fit: BoxFit.scaleDown,
               alignment: AlignmentDirectional.centerStart,
               child: maskKey == null
                   ? Text(v, style: TextStyle(fontWeight: FontWeight.w900, color: c, fontSize: 16))
-                  : MaskedAmount(keyId: maskKey, text: v, showIcon: false, style: TextStyle(fontWeight: FontWeight.w900, color: c, fontSize: 16))),
+                  : MaskedAmount(
+                      keyId: maskKey, text: v, showIcon: false, style: TextStyle(fontWeight: FontWeight.w900, color: c, fontSize: 16))),
         ]),
       );
 
@@ -8174,7 +8942,7 @@ class HomeTab extends StatelessWidget {
                 showIcon: false,
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: b < 0 ? C.red : C.text)),
           ),
-          const Text('جنيه', style: TextStyle(color: C.muted, fontSize: 11)),
+          Text('جنيه', style: TextStyle(color: C.muted, fontSize: 11)),
         ]),
       ),
     );
@@ -8218,55 +8986,54 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 40), children: [
         Container(
           padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-              color: C.card, borderRadius: BorderRadius.circular(22), border: Border.all(color: placeColor(p.kind))),
+          decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(22), border: Border.all(color: placeColor(p.kind))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('الرصيد', style: TextStyle(color: C.muted)),
+            Text('الرصيد', style: TextStyle(color: C.muted)),
             MaskedAmount(
                 keyId: '${widget.shell.viewKey}details:${p.id}',
                 places: [p.id],
                 text: egp(b),
                 style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: b < 0 ? C.red : C.gold)),
             Row(mainAxisSize: MainAxisSize.min, children: [
-              const Text('رصيد البداية: ', style: TextStyle(color: C.muted, fontSize: 12)),
+              Text('رصيد البداية: ', style: TextStyle(color: C.muted, fontSize: 12)),
               MaskedAmount(
                   keyId: '${widget.shell.viewKey}details:${p.id}',
                   places: [p.id],
                   text: egp(p.opening),
                   showIcon: false,
-                  style: const TextStyle(color: C.muted, fontSize: 12)),
+                  style: TextStyle(color: C.muted, fontSize: 12)),
             ]),
           ]),
         ),
         const SizedBox(height: 12),
         if (!widget.shell.viewOnly)
-        Row(children: [
-          Expanded(
-            child: FilledButton.icon(
-              onPressed: () async {
-                widget.shell.d.lastInPlaceId = p.id;
-                await widget.shell.openForm(tAdd);
-                setState(() {});
-              },
-              icon: const Icon(Icons.add_card_rounded),
-              label: const Text('إضافة رصيد'),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () async {
+                  widget.shell.d.lastInPlaceId = p.id;
+                  await widget.shell.openForm(tAdd);
+                  setState(() {});
+                },
+                icon: const Icon(Icons.add_card_rounded),
+                label: const Text('إضافة رصيد'),
+              ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: FilledButton.tonalIcon(
-              onPressed: () async {
-                widget.shell.d.lastPlaceId = p.id;
-                await widget.shell.openForm(tWithdraw);
-                setState(() {});
-              },
-              icon: const Icon(Icons.outbox_rounded),
-              label: const Text('سحب'),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () async {
+                  widget.shell.d.lastPlaceId = p.id;
+                  await widget.shell.openForm(tWithdraw);
+                  setState(() {});
+                },
+                icon: const Icon(Icons.outbox_rounded),
+                label: const Text('سحب'),
+              ),
             ),
-          ),
-        ]),
+          ]),
         const SectionTitle('حركة المكان'),
-        if (ts.isEmpty) const Text('مفيش حركة لسه', style: TextStyle(color: C.muted)),
+        if (ts.isEmpty) Text('مفيش حركة لسه', style: TextStyle(color: C.muted)),
         for (final t in ts)
           TxnTile(
               data: d,
@@ -8335,16 +9102,25 @@ class _RecordsTabState extends State<RecordsTab> {
     final total = list.where((t) => t.isSpend).fold<int>(0, (s, t) => s + t.amount);
     String? lastDay;
     final children = <Widget>[];
+    // v23: مجموع صرف كل يوم جنب عنوانه (من العمليات اللي ظاهرة بالفلتر)
+    final daySpend = <String, int>{};
+    for (final t in list) {
+      if (t.isSpend) daySpend[t.date] = (daySpend[t.date] ?? 0) + t.amount;
+    }
     for (final t in list) {
       if (t.date != lastDay) {
         lastDay = t.date;
+        final ds = daySpend[t.date] ?? 0;
         children.add(Padding(
           padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
-          child: Text(arDateShort(t.date), style: const TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+          child: Row(children: [
+            Text(arDateShort(t.date), style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+            const Spacer(),
+            if (ds > 0) Text('صرف ${egp(ds)}', style: TextStyle(color: C.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
+          ]),
         ));
       }
-      children.add(TxnTile(
-          data: d, t: t, hits: rs.matched[t.id], onTap: () => sh.openTxn(t), onLongPress: () => sh.deleteTxn(t)));
+      children.add(TxnTile(data: d, t: t, hits: rs.matched[t.id], onTap: () => sh.openTxn(t), onLongPress: () => sh.deleteTxn(t)));
     }
     final showTotal = nq.isNotEmpty && rs.txns.isNotEmpty;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
@@ -8353,8 +9129,7 @@ class _RecordsTabState extends State<RecordsTab> {
       TextField(
         key: const ValueKey('records-search'),
         controller: qCtl,
-        decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search_rounded), hintText: 'دوّر: صنف (عيش…)، بند، شخص، ملاحظة، مبلغ…'),
+        decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'دوّر: صنف (عيش…)، بند، شخص، ملاحظة، مبلغ…'),
         onChanged: (v) => setState(() => q = v),
       ),
       const SizedBox(height: 8),
@@ -8383,7 +9158,7 @@ class _RecordsTabState extends State<RecordsTab> {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('إجمالي «${cleanLabel(q)}» ${allMonths ? '(كل الشهور)' : '(${monthLabel(sh.month)})'}',
-                style: const TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+                style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             Text(egp(rs.total), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
             Text(
@@ -8392,27 +9167,32 @@ class _RecordsTabState extends State<RecordsTab> {
                 if (rs.withAmount > 0) '${rs.withAmount} مرة بمبلغ',
                 if (rs.noAmount > 0) '+ ${rs.noAmount} مرة من غير مبلغ',
               ].join(' • '),
-              style: const TextStyle(color: C.muted, fontSize: 12.5),
+              style: TextStyle(color: C.muted, fontSize: 12.5),
             ),
           ]),
         ),
       const SizedBox(height: 10),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: [
-          for (final f in ['', tExpense, tBill, tWithdraw, tAdd, tTransfer, tAdvance, tRepay, tToPhone, tFromPhone, tTrustIn, tTrustPay, tSave, tJamPay])
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 6),
-              child: ChoiceChip(
-                label: Text(f.isEmpty ? 'الكل' : kTypeLabels[f]!),
-                selected: filter == f,
-                showCheckmark: false,
-                selectedColor: C.gold.withValues(alpha: 0.28),
-                onSelected: (_) => setState(() => filter = f),
-              ),
-            ),
-        ]),
-      ),
+      // v23: 4 chips أساسية + «نوع ▾» بيفتح باقي الأنواع
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final f in kMainRecordFilters)
+          ChoiceChip(
+            label: Text(f.isEmpty ? 'الكل' : kTypeLabels[f]!),
+            selected: filter == f,
+            showCheckmark: false,
+            selectedColor: C.gold.withValues(alpha: 0.28),
+            onSelected: (_) => setState(() => filter = f),
+          ),
+        ChoiceChip(
+          key: const ValueKey('records-type-more'),
+          avatar:
+              filter.isNotEmpty && !kMainRecordFilters.contains(filter) ? Icon(typeIcon(filter), size: 16, color: typeColor(filter)) : null,
+          label: Text(filter.isNotEmpty && !kMainRecordFilters.contains(filter) ? '${kTypeLabels[filter]} ▾' : 'نوع ▾'),
+          selected: filter.isNotEmpty && !kMainRecordFilters.contains(filter),
+          showCheckmark: false,
+          selectedColor: C.gold.withValues(alpha: 0.28),
+          onSelected: (_) => _pickType(context),
+        ),
+      ]),
       const SizedBox(height: 6),
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -8433,20 +9213,68 @@ class _RecordsTabState extends State<RecordsTab> {
       ),
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-        child: Text('${list.length} عملية • صرف ${egp(total)}', style: const TextStyle(color: C.muted)),
+        child: Text('${list.length} عملية • صرف ${egp(total)}', style: TextStyle(color: C.muted)),
       ),
       if (list.isEmpty)
-        const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('مفيش عمليات', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+        Padding(padding: EdgeInsets.all(24), child: Text('مفيش عمليات', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
       ...children,
-      const Padding(
+      Padding(
         padding: EdgeInsets.only(top: 8),
-        child: Text('دوس على أي عملية تعدّلها، أو دوسة طويلة تمسحها', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
+        child: Text('دوس على أي عملية تعدّلها، أو ⋮ للتعديل والمسح',
+            textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
       ),
     ]);
   }
+
+  Future<void> _pickType(BuildContext context) async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(12, 0, 12, 16), children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('اختار النوع', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: C.text)),
+          ),
+          for (final f in kAllRecordFilters)
+            ListTile(
+              key: ValueKey('type-pick-$f'),
+              leading: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(color: typeColor(f).withValues(alpha: 0.16), shape: BoxShape.circle),
+                child: Icon(typeIcon(f), color: typeColor(f), size: 20),
+              ),
+              title: Text(kTypeLabels[f]!, style: const TextStyle(fontWeight: FontWeight.w700)),
+              trailing: filter == f ? Icon(Icons.check_rounded, color: C.gold) : null,
+              onTap: () => Navigator.pop(ctx, f),
+            ),
+        ]),
+      ),
+    );
+    if (v != null && mounted) setState(() => filter = v);
+  }
 }
+
+const List<String> kMainRecordFilters = ['', tExpense, tAdd, tTransfer];
+const List<String> kAllRecordFilters = [
+  tExpense,
+  tBill,
+  tWithdraw,
+  tAdd,
+  tTransfer,
+  tAdvance,
+  tRepay,
+  tToPhone,
+  tFromPhone,
+  tTrustIn,
+  tTrustPay,
+  tTrustBack,
+  tSave,
+  tUnsave,
+  tJamPay,
+  tJamGet,
+];
 
 // ---------- السلف ----------
 
@@ -8456,8 +9284,7 @@ class AdvancesTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = shell.d;
-    final people = d.advancePeople
-      ..sort((a, b) => d.advanceRemaining(b.id).compareTo(d.advanceRemaining(a.id)));
+    final people = d.advancePeople..sort((a, b) => d.advanceRemaining(b.id).compareTo(d.advanceRemaining(a.id)));
     return ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
       Container(
         padding: const EdgeInsets.all(18),
@@ -8467,13 +9294,13 @@ class AdvancesTab extends StatelessWidget {
           border: Border.all(color: C.violet.withValues(alpha: 0.5)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('فلوس عند الناس (الباقي من السلف)', style: TextStyle(color: C.muted)),
-          Text(egp(d.totalAdvancesOut), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: C.violet)),
+          Text('فلوس عند الناس (الباقي من السلف)', style: TextStyle(color: C.muted)),
+          Text(egp(d.totalAdvancesOut), style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: C.violet)),
         ]),
       ),
       const SectionTitle('الناس'),
       if (people.isEmpty)
-        const Padding(
+        Padding(
             padding: EdgeInsets.all(20),
             child: Text('مفيش سلف — دوس «سلفة» تحت', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
       for (final p in people)
@@ -8481,15 +9308,14 @@ class AdvancesTab extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 8),
           child: ListTile(
             tileColor: C.card,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: C.line)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: C.line)),
             leading: CircleAvatar(
                 backgroundColor: C.violet.withValues(alpha: 0.2),
-                child: Text(p.name.isEmpty ? '?' : p.name.characters.first, style: const TextStyle(color: C.violet))),
+                child: Text(p.name.isEmpty ? '?' : p.name.characters.first, style: TextStyle(color: C.violet))),
             title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
-            subtitle: Text(d.advanceRemaining(p.id) <= 0 ? 'خلّص' : 'الباقي عليه', style: const TextStyle(color: C.muted)),
+            subtitle: Text(d.advanceRemaining(p.id) <= 0 ? 'خلّص' : 'الباقي عليه', style: TextStyle(color: C.muted)),
             trailing: Text(egp(d.advanceRemaining(p.id)),
-                style: TextStyle(
-                    fontWeight: FontWeight.w900, color: d.advanceRemaining(p.id) <= 0 ? C.emerald : C.violet)),
+                style: TextStyle(fontWeight: FontWeight.w900, color: d.advanceRemaining(p.id) <= 0 ? C.emerald : C.violet)),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PersonAdvancesScreen(shell: shell, person: p))),
           ),
         ),
@@ -8527,29 +9353,29 @@ class _PersonAdvancesScreenState extends State<PersonAdvancesScreen> {
         ]),
         const SizedBox(height: 12),
         if (!widget.shell.viewOnly)
-        Row(children: [
-          Expanded(
-            child: FilledButton.icon(
-              onPressed: () async {
-                await widget.shell.openForm(tRepay, personId: p.id);
-                setState(() {});
-              },
-              icon: const Icon(Icons.keyboard_return_rounded),
-              label: const Text('رد سلفة'),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () async {
+                  await widget.shell.openForm(tRepay, personId: p.id);
+                  setState(() {});
+                },
+                icon: const Icon(Icons.keyboard_return_rounded),
+                label: const Text('رد سلفة'),
+              ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: FilledButton.tonalIcon(
-              onPressed: () async {
-                await widget.shell.openForm(tAdvance, personId: p.id);
-                setState(() {});
-              },
-              icon: const Icon(Icons.handshake_rounded),
-              label: const Text('سلفة تانية'),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () async {
+                  await widget.shell.openForm(tAdvance, personId: p.id);
+                  setState(() {});
+                },
+                icon: const Icon(Icons.handshake_rounded),
+                label: const Text('سلفة تانية'),
+              ),
             ),
-          ),
-        ]),
+          ]),
         const SectionTitle('السجل'),
         for (final t in ts)
           TxnTile(
@@ -8567,7 +9393,7 @@ class _PersonAdvancesScreenState extends State<PersonAdvancesScreen> {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.line)),
         child: Column(children: [
-          Text(l, style: const TextStyle(color: C.muted, fontSize: 12)),
+          Text(l, style: TextStyle(color: C.muted, fontSize: 12)),
           FittedBox(fit: BoxFit.scaleDown, child: Text(v, style: TextStyle(fontWeight: FontWeight.w900, color: c))),
         ]),
       );
@@ -8621,12 +9447,12 @@ class BillsTab extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(20), border: Border.all(color: C.line)),
         child: Row(children: [
-          const Icon(Icons.receipt_long_rounded, color: C.gold, size: 34),
+          Icon(Icons.receipt_long_rounded, color: C.gold, size: 34),
           const SizedBox(width: 12),
           Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('اتدفع $paid من ${active.length}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            Text('مدفوع الشهر ده: ${egp(paidSum)}', style: const TextStyle(color: C.muted)),
+            Text('مدفوع الشهر ده: ${egp(paidSum)}', style: TextStyle(color: C.muted)),
           ])),
         ]),
       ),
@@ -8637,20 +9463,17 @@ class BillsTab extends StatelessWidget {
         for (final b in others.where((b) => b.ownerId == o)) _billTile(context, d, b, mk),
       ],
       if (allActive.isEmpty)
-        const Padding(
+        Padding(
             padding: EdgeInsets.all(20),
             child: Text('ضيف فواتيرك الشهرية (كهربا، ميه، غاز، نت…) — بتتكرر كل شهر لوحدها',
                 textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
       const SizedBox(height: 12),
-      OutlinedButton.icon(
-          onPressed: () => editBill(context),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('فاتورة جديدة')),
+      OutlinedButton.icon(onPressed: () => editBill(context), icon: const Icon(Icons.add_rounded), label: const Text('فاتورة جديدة')),
       if (d.bills.any((b) => !b.active)) ...[
         const SectionTitle('فواتير موقوفة'),
         for (final b in d.bills.where((b) => !b.active))
           ListTile(
-            title: Text(b.name, style: const TextStyle(color: C.muted)),
+            title: Text(b.name, style: TextStyle(color: C.muted)),
             trailing: TextButton(onPressed: () => editBill(context, b: b), child: const Text('تعديل')),
           ),
       ],
@@ -8666,7 +9489,8 @@ class BillsTab extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: Container(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withValues(alpha: 0.6))),
+        decoration:
+            BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withValues(alpha: 0.6))),
         child: Row(children: [
           Icon(b.kind == 'نت' ? Icons.wifi_rounded : Icons.home_work_rounded, color: c),
           const SizedBox(width: 10),
@@ -8689,7 +9513,7 @@ class BillsTab extends StatelessWidget {
             IconButton(
                 tooltip: 'تعديل الدفع',
                 onPressed: () => shell.openForm(tBill, existing: pay, bill: b, billMonth: mk),
-                icon: const Icon(Icons.check_circle_rounded, color: C.emerald)),
+                icon: Icon(Icons.check_circle_rounded, color: C.emerald)),
         ]),
       ),
     );
@@ -8767,7 +9591,7 @@ class _FieldsDialogState extends State<_FieldsDialog> {
         title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.w800)),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (widget.note != null) Text(widget.note!, style: const TextStyle(color: C.muted, fontSize: 12)),
+            if (widget.note != null) Text(widget.note!, style: TextStyle(color: C.muted, fontSize: 12)),
             for (final f in widget.fields)
               if (f.kind == 'text' || f.kind == 'money')
                 Padding(
@@ -8781,7 +9605,7 @@ class _FieldsDialogState extends State<_FieldsDialog> {
                 )
               else
                 stepper(f),
-            if (err != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(err!, style: const TextStyle(color: C.red))),
+            if (err != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(err!, style: TextStyle(color: C.red))),
           ]),
         ),
         actions: [
@@ -8830,24 +9654,27 @@ Widget planCard({required Color color, required Widget child, VoidCallback? onTa
       ),
     );
 
-Widget kv(String k, String v, {Color c = C.text, bool bold = false, String? maskKey, List<String> places = const []}) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(children: [
-        Expanded(child: Text(k, style: const TextStyle(color: C.muted, fontSize: 13))),
-        const SizedBox(width: 8),
-        Flexible(
-            child: maskKey == null
-                ? Text(v, textAlign: TextAlign.end, style: TextStyle(color: c, fontWeight: bold ? FontWeight.w900 : FontWeight.w700))
-                : Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: MaskedAmount(
-                        keyId: maskKey,
-                        places: places,
-                        text: v,
-                        showIcon: false,
-                        style: TextStyle(color: c, fontWeight: bold ? FontWeight.w900 : FontWeight.w700)))),
-      ]),
-    );
+Widget kv(String k, String v, {Color? c, bool bold = false, String? maskKey, List<String> places = const []}) {
+  final c0 = c ?? C.text;
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(children: [
+      Expanded(child: Text(k, style: TextStyle(color: C.muted, fontSize: 13))),
+      const SizedBox(width: 8),
+      Flexible(
+          child: maskKey == null
+              ? Text(v, textAlign: TextAlign.end, style: TextStyle(color: c0, fontWeight: bold ? FontWeight.w900 : FontWeight.w700))
+              : Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: MaskedAmount(
+                      keyId: maskKey,
+                      places: places,
+                      text: v,
+                      showIcon: false,
+                      style: TextStyle(color: c0, fontWeight: bold ? FontWeight.w900 : FontWeight.w700)))),
+    ]),
+  );
+}
 
 Widget progressBar(double v, Color c) => ClipRRect(
       borderRadius: BorderRadius.circular(8),
@@ -8876,7 +9703,9 @@ class PlanHub extends StatelessWidget {
             width: 96,
             padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
             decoration: BoxDecoration(
-                color: c.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(16), border: Border.all(color: c.withValues(alpha: 0.45))),
+                color: c.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: c.withValues(alpha: 0.45))),
             child: Column(children: [
               Badge(isLabelVisible: badge != null, label: Text(badge ?? ''), child: Icon(ic, color: c)),
               const SizedBox(height: 4),
@@ -8919,7 +9748,11 @@ class HomePlanCards extends StatelessWidget {
     final trust = d.trustPersons;
     String dueTxt(DateTime due) {
       final diff = due.difference(t0).inDays;
-      return diff < 0 ? 'متأخر ${-diff} يوم' : diff == 0 ? 'النهارده' : 'فاضل $diff يوم (${due.day}/${due.month})';
+      return diff < 0
+          ? 'متأخر ${-diff} يوم'
+          : diff == 0
+              ? 'النهارده'
+              : 'فاضل $diff يوم (${due.day}/${due.month})';
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -8930,19 +9763,19 @@ class HomePlanCards extends StatelessWidget {
             color: C.gold,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
-                const Icon(Icons.event_repeat_rounded, color: C.gold),
+                Icon(Icons.event_repeat_rounded, color: C.gold),
                 const SizedBox(width: 8),
                 Expanded(child: Text(r.name, style: const TextStyle(fontWeight: FontWeight.w800))),
                 Text(r.amount > 0 ? egp(r.amount) : '', style: const TextStyle(fontWeight: FontWeight.w900)),
               ]),
               Text('كل شهر يوم ${r.day} • من ${d.placeName(r.placeId)} — مش هيتسجل غير لما توافق',
-                  style: const TextStyle(color: C.muted, fontSize: 12)),
+                  style: TextStyle(color: C.muted, fontSize: 12)),
               const SizedBox(height: 6),
               Row(children: [
                 Expanded(
                   child: FilledButton(
-                    onPressed: () => shell.openForm(r.type,
-                        prefill: d.recurringDraft(r, now), contextLine: 'متكرر: ${r.name} — راجع ودوس «سجّل»'),
+                    onPressed: () =>
+                        shell.openForm(r.type, prefill: d.recurringDraft(r, now), contextLine: 'متكرر: ${r.name} — راجع ودوس «سجّل»'),
                     child: const Text('راجع وسجّل'),
                   ),
                 ),
@@ -8970,7 +9803,7 @@ class HomePlanCards extends StatelessWidget {
               const SizedBox(height: 4),
               progressBar(b.spent / b.limit, b.level >= 100 ? C.red : C.gold),
               const SizedBox(height: 2),
-              Text('اتصرف ${egp(b.spent)} من ${egp(b.limit)}', style: const TextStyle(color: C.muted, fontSize: 12)),
+              Text('اتصرف ${egp(b.spent)} من ${egp(b.limit)}', style: TextStyle(color: C.muted, fontSize: 12)),
             ]),
           ),
       ],
@@ -8980,12 +9813,12 @@ class HomePlanCards extends StatelessWidget {
           planCard(
             color: C.red,
             child: Row(children: [
-              const Icon(Icons.credit_card_rounded, color: C.red),
+              Icon(Icons.credit_card_rounded, color: C.red),
               const SizedBox(width: 8),
               Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('قسط ${x.name}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                Text('${egp(x.installment)} • ${dueTxt(dayIn(mk, x.dueDay))}', style: const TextStyle(color: C.muted, fontSize: 12)),
+                Text('${egp(x.installment)} • ${dueTxt(dayIn(mk, x.dueDay))}', style: TextStyle(color: C.muted, fontSize: 12)),
               ])),
               FilledButton(
                   onPressed: () => shell.openForm(tExpense, prefill: d.debtDraft(x, mk), contextLine: 'قسط ${x.name} • ${monthLabel(mk)}'),
@@ -8996,12 +9829,12 @@ class HomePlanCards extends StatelessWidget {
           planCard(
             color: C.blue,
             child: Row(children: [
-              const Icon(Icons.groups_rounded, color: C.blue),
+              Icon(Icons.groups_rounded, color: C.blue),
               const SizedBox(width: 8),
               Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('قسط جمعية ${x.name}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                Text('${egp(x.installment)} • ${dueTxt(dayIn(mk, x.payDay))}', style: const TextStyle(color: C.muted, fontSize: 12)),
+                Text('${egp(x.installment)} • ${dueTxt(dayIn(mk, x.payDay))}', style: TextStyle(color: C.muted, fontSize: 12)),
               ])),
               FilledButton(onPressed: () => payJamiya(shell, x, mk), child: const Text('ادفع')),
             ]),
@@ -9043,7 +9876,8 @@ class HomePlanCards extends StatelessWidget {
 }
 
 Future<void> payJamiya(_HomeShellState shell, Jamiya x, String mk) => shell.openForm(tJamPay,
-    prefill: Txn(id: newId('tx'), type: tJamPay, amount: x.installment, date: isoDate(DateTime.now()), placeId: '', refId: x.id, billMonth: mk),
+    prefill:
+        Txn(id: newId('tx'), type: tJamPay, amount: x.installment, date: isoDate(DateTime.now()), placeId: '', refId: x.id, billMonth: mk),
     contextLine: 'قسط جمعية ${x.name} • ${monthLabel(mk)} (مش صرف — فلوسك راجعالك في دورك)');
 
 /// آخر الشهر: باقي أمانة ← ترحّله ولا ترجّعه
@@ -9051,8 +9885,9 @@ Widget trustEndBox(BuildContext context, _HomeShellState shell, Person p, String
   final d = shell.own;
   final tm = d.trustMonth(p.id, mk);
   return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-    Text('فاضل ${balanceGuard.text(tm.remaining)} من فلوس ${p.name} (${monthLabel(mk)})', style: const TextStyle(fontWeight: FontWeight.w800)),
-    const Text('ترحّله للشهر الجاي ولا رجّعته له؟', style: TextStyle(color: C.muted, fontSize: 12)),
+    Text('فاضل ${balanceGuard.text(tm.remaining)} من فلوس ${p.name} (${monthLabel(mk)})',
+        style: const TextStyle(fontWeight: FontWeight.w800)),
+    Text('ترحّله للشهر الجاي ولا رجّعته له؟', style: TextStyle(color: C.muted, fontSize: 12)),
     const SizedBox(height: 6),
     Row(children: [
       Expanded(
@@ -9069,7 +9904,8 @@ Widget trustEndBox(BuildContext context, _HomeShellState shell, Person p, String
         child: FilledButton(
           onPressed: () async {
             final t = await shell.openForm(tTrustBack,
-                prefill: Txn(id: newId('tx'), type: tTrustBack, amount: tm.remaining, date: isoDate(DateTime.now()), placeId: '', personId: p.id),
+                prefill: Txn(
+                    id: newId('tx'), type: tTrustBack, amount: tm.remaining, date: isoDate(DateTime.now()), placeId: '', personId: p.id),
                 contextLine: 'رجّعت الباقي لـ ${p.name}');
             if (t != null) {
               d.trustEnd['${p.id}|$mk'] = 'back';
@@ -9109,10 +9945,10 @@ class _TrustScreenState extends State<TrustScreen> {
             Flexible(
               child: ListView(shrinkWrap: true, children: [
                 for (final p in d.people.where((p) => !d.isTrustPerson(p.id)))
-                  ListTile(leading: const Icon(Icons.person_rounded, color: C.emerald), title: Text(p.name), onTap: () => Navigator.pop(c, p.id)),
+                  ListTile(leading: Icon(Icons.person_rounded, color: C.emerald), title: Text(p.name), onTap: () => Navigator.pop(c, p.id)),
                 ListTile(
-                  leading: const Icon(Icons.person_add_alt_1_rounded, color: C.gold),
-                  title: const Text('اكتب اسم جديد', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),
+                  leading: Icon(Icons.person_add_alt_1_rounded, color: C.gold),
+                  title: Text('اكتب اسم جديد', style: TextStyle(color: C.gold, fontWeight: FontWeight.w700)),
                   onTap: () => Navigator.pop(c, '__new__'),
                 ),
               ]),
@@ -9134,9 +9970,7 @@ class _TrustScreenState extends State<TrustScreen> {
   }
 
   Future<void> newBillFor(Person p) async {
-    final r = await showDialog<Bill>(
-        context: context,
-        builder: (_) => BillDialog(names: List.of(d.billNames), data: d, presetOwner: p.id));
+    final r = await showDialog<Bill>(context: context, builder: (_) => BillDialog(names: List.of(d.billNames), data: d, presetOwner: p.id));
     if (r == null) return;
     r.name = d.addBillName(r.name);
     d.bills.add(r);
@@ -9155,12 +9989,12 @@ class _TrustScreenState extends State<TrustScreen> {
             Text('تدفع إيه لـ ${p.name}؟', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
             for (final b in left)
               ListTile(
-                  leading: const Icon(Icons.receipt_long_rounded, color: C.gold),
+                  leading: Icon(Icons.receipt_long_rounded, color: C.gold),
                   title: Text(b.name),
-                  subtitle: Text(billDueText(b, mk), style: const TextStyle(color: C.muted, fontSize: 12)),
+                  subtitle: Text(billDueText(b, mk), style: TextStyle(color: C.muted, fontSize: 12)),
                   onTap: () => Navigator.pop(c, b.id)),
             ListTile(
-                leading: const Icon(Icons.edit_note_rounded, color: C.mine),
+                leading: Icon(Icons.edit_note_rounded, color: C.mine),
                 title: const Text('حاجة تانية (اكتب اسمها)'),
                 onTap: () => Navigator.pop(c, '')),
           ]),
@@ -9187,15 +10021,16 @@ class _TrustScreenState extends State<TrustScreen> {
           onPressed: addPerson, icon: const Icon(Icons.person_add_alt_1_rounded), label: const Text('ضيف شخص')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
         MonthSwitcher(month: mk, onChanged: (m) => setState(() => mk = m)),
-        const Text(
+        Text(
             'الفلوس اللي حد بيدّيهالك تدفعله بيها فواتيره. مش دخل ليك ومش صرف منك — بس الأماكن (كاش/بنك…) بتبيّن الفلوس اللي معاك فعلاً. '
             'لو الفواتير زادت عن اللي اداهولك بتتسجل عادي، والفرق بيبان «ليا عنده»، وأول فلوس يدّيهالك بتغطيه الأول.',
             style: TextStyle(color: C.muted, fontSize: 12)),
         const SizedBox(height: 10),
         if (ps.isEmpty)
-          const Padding(
+          Padding(
               padding: EdgeInsets.all(24),
-              child: Text('لسه مفيش حد — دوس «ضيف شخص» (من قايمة الناس أو اسم جديد)', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+              child: Text('لسه مفيش حد — دوس «ضيف شخص» (من قايمة الناس أو اسم جديد)',
+                  textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
         for (final p in ps) personCard(p),
       ]),
     );
@@ -9211,7 +10046,7 @@ class _TrustScreenState extends State<TrustScreen> {
       color: tm.owesMe > 0 ? C.red : C.mine,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          const Icon(Icons.volunteer_activism_rounded, color: C.mine),
+          Icon(Icons.volunteer_activism_rounded, color: C.mine),
           const SizedBox(width: 8),
           Expanded(child: Text(p.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900))),
           PopupMenuButton<String>(
@@ -9234,7 +10069,8 @@ class _TrustScreenState extends State<TrustScreen> {
           ),
         ]),
         if (tm.opening != 0)
-          kv(tm.opening > 0 ? 'مترحّل من اللي فات' : 'ليا عنده من اللي فات', egp(tm.opening.abs()), c: tm.opening > 0 ? C.text : C.red, maskKey: 'trust:${p.id}'),
+          kv(tm.opening > 0 ? 'مترحّل من اللي فات' : 'ليا عنده من اللي فات', egp(tm.opening.abs()),
+              c: tm.opening > 0 ? C.text : C.red, maskKey: 'trust:${p.id}'),
         kv('استلمت منه', egp(tm.received), c: C.emerald, maskKey: 'trust:${p.id}'),
         kv('دفعتله', egp(tm.paid), maskKey: 'trust:${p.id}'),
         if (tm.returned > 0) kv('رجّعتله', egp(tm.returned), maskKey: 'trust:${p.id}'),
@@ -9245,14 +10081,14 @@ class _TrustScreenState extends State<TrustScreen> {
           kv('الباقي معايا من فلوسه', egp(tm.remaining), c: C.emerald, bold: true, maskKey: 'trust:${p.id}'),
         if (left.isNotEmpty) ...[
           const SizedBox(height: 6),
-          const Text('فواتير فاضلة الشهر ده', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
-          for (final b in left)
-            kv('• ${b.name}${b.usual > 0 ? ' ${egp(b.usual)}' : ''}', billDueText(b, mk), c: C.muted),
+          Text('فواتير فاضلة الشهر ده', style: TextStyle(color: C.gold, fontWeight: FontWeight.w800)),
+          for (final b in left) kv('• ${b.name}${b.usual > 0 ? ' ${egp(b.usual)}' : ''}', billDueText(b, mk), c: C.muted),
           Builder(builder: (_) {
             final need = left.fold<int>(0, (s, b) => s + b.usual);
             if (need <= 0) return const SizedBox.shrink();
             final after = tm.closing - need;
-            return Text(after < 0 ? 'لو اتدفعوا كلهم: ليا عنده ${balanceGuard.text(-after)}' : 'لو اتدفعوا كلهم: يفضل ${balanceGuard.text(after)}',
+            return Text(
+                after < 0 ? 'لو اتدفعوا كلهم: ليا عنده ${balanceGuard.text(-after)}' : 'لو اتدفعوا كلهم: يفضل ${balanceGuard.text(after)}',
                 style: TextStyle(color: after < 0 ? C.red : C.muted, fontSize: 12));
           }),
         ],
@@ -9272,16 +10108,20 @@ class _TrustScreenState extends State<TrustScreen> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: OutlinedButton.icon(onPressed: () => payFor(p), icon: const Icon(Icons.receipt_long_rounded), label: const Text('دفعتله')),
+            child:
+                OutlinedButton.icon(onPressed: () => payFor(p), icon: const Icon(Icons.receipt_long_rounded), label: const Text('دفعتله')),
           ),
         ]),
         if (ts.isNotEmpty) ...[
           const SizedBox(height: 8),
           for (final t in ts)
-            TxnTile(data: d, t: t, onTap: () async {
-              await sh.openTxn(t);
-              if (mounted) setState(() {});
-            }),
+            TxnTile(
+                data: d,
+                t: t,
+                onTap: () async {
+                  await sh.openTxn(t);
+                  if (mounted) setState(() {});
+                }),
         ],
       ]),
     );
@@ -9323,13 +10163,13 @@ class _DebtsScreenState extends State<DebtsScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('أقساط وديون عليا')),
-        floatingActionButton: FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('قسط جديد')),
+        floatingActionButton:
+            FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('قسط جديد')),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
-          const Text('كل دفعة = مصروف عادي من مكان (بند «أقساط») — وبيجيلك تنبيه زي الفواتير.',
-              style: TextStyle(color: C.muted, fontSize: 12)),
+          Text('كل دفعة = مصروف عادي من مكان (بند «أقساط») — وبيجيلك تنبيه زي الفواتير.', style: TextStyle(color: C.muted, fontSize: 12)),
           const SizedBox(height: 8),
           if (d.debts.isEmpty)
-            const Padding(padding: EdgeInsets.all(24), child: Text('مفيش أقساط', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+            Padding(padding: EdgeInsets.all(24), child: Text('مفيش أقساط', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
           for (final x in d.debts)
             Builder(builder: (_) {
               final rem = d.debtRemaining(x);
@@ -9348,18 +10188,20 @@ class _DebtsScreenState extends State<DebtsScreen> {
                   kv('فاضل كام شهر', done ? 'خلص' : '${d.debtMonthsLeft(x)} شهر'),
                   const SizedBox(height: 6),
                   if (done)
-                    const Text('خلص — مبروك', style: TextStyle(color: C.emerald, fontWeight: FontWeight.w800))
+                    Text('خلص — مبروك', style: TextStyle(color: C.emerald, fontWeight: FontWeight.w800))
                   else if (pay != null)
-                    Text('قسط ${monthLabel(mk)} اتدفع ${egp(pay.amount)} من ${d.placeName(pay.placeId)}', style: const TextStyle(color: C.emerald))
+                    Text('قسط ${monthLabel(mk)} اتدفع ${egp(pay.amount)} من ${d.placeName(pay.placeId)}',
+                        style: TextStyle(color: C.emerald))
                   else
                     FilledButton(
                       onPressed: () async {
-                        await widget.shell.openForm(tExpense, prefill: d.debtDraft(x, mk), contextLine: 'قسط ${x.name} • ${monthLabel(mk)}');
+                        await widget.shell
+                            .openForm(tExpense, prefill: d.debtDraft(x, mk), contextLine: 'قسط ${x.name} • ${monthLabel(mk)}');
                         if (mounted) setState(() {});
                       },
                       child: Text('ادفع قسط ${monthLabel(mk)}'),
                     ),
-                  if (!x.active) const Text('موقوف', style: TextStyle(color: C.muted)),
+                  if (!x.active) Text('موقوف', style: TextStyle(color: C.muted)),
                   Align(
                     alignment: AlignmentDirectional.centerEnd,
                     child: TextButton(
@@ -9415,13 +10257,14 @@ class _JamiyasScreenState extends State<JamiyasScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('الجمعيات')),
-        floatingActionButton: FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('جمعية جديدة')),
+        floatingActionButton:
+            FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('جمعية جديدة')),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
-          const Text('القسط بيتخصم من المكان بس مش بيتحسب صرف (دي فلوسك راجعالك). لما دورك ييجي سجّل «قبضت».',
+          Text('القسط بيتخصم من المكان بس مش بيتحسب صرف (دي فلوسك راجعالك). لما دورك ييجي سجّل «قبضت».',
               style: TextStyle(color: C.muted, fontSize: 12)),
           const SizedBox(height: 8),
           if (d.jamiyas.isEmpty)
-            const Padding(padding: EdgeInsets.all(24), child: Text('مفيش جمعيات', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+            Padding(padding: EdgeInsets.all(24), child: Text('مفيش جمعيات', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
           for (final x in d.jamiyas)
             Builder(builder: (_) {
               final paidN = d.jamPaidCount(x.id);
@@ -9438,14 +10281,16 @@ class _JamiyasScreenState extends State<JamiyasScreen> {
                   kv('القسط', '${egp(x.installment)} • يوم ${x.payDay}'),
                   kv('من ${monthLabel(x.startMonth)} لـ ${monthLabel(x.endMonth)}', ''),
                   kv('دوري', '${monthLabel(x.turnMonth)} • ${egp(x.payout)}', c: C.gold, bold: true),
-                  kv('قبضتها؟', got == null ? 'لسه' : '${egp(got.amount)} في ${d.placeName(got.placeId)}', c: got == null ? C.muted : C.emerald,
-                      maskKey: got == null ? null : 'txn:${got.id}', places: got == null ? const [] : txnPlaces(got)),
+                  kv('قبضتها؟', got == null ? 'لسه' : '${egp(got.amount)} في ${d.placeName(got.placeId)}',
+                      c: got == null ? C.muted : C.emerald,
+                      maskKey: got == null ? null : 'txn:${got.id}',
+                      places: got == null ? const [] : txnPlaces(got)),
                   const SizedBox(height: 6),
                   Row(children: [
                     if (x.covers(mk))
                       Expanded(
                         child: thisPaid != null
-                            ? Text('قسط ${monthLabel(mk)} اتدفع', style: const TextStyle(color: C.emerald))
+                            ? Text('قسط ${monthLabel(mk)} اتدفع', style: TextStyle(color: C.emerald))
                             : FilledButton(
                                 onPressed: () async {
                                   await payJamiya(widget.shell, x, mk);
@@ -9459,7 +10304,14 @@ class _JamiyasScreenState extends State<JamiyasScreen> {
                         child: OutlinedButton(
                           onPressed: () async {
                             await widget.shell.openForm(tJamGet,
-                                prefill: Txn(id: newId('tx'), type: tJamGet, amount: x.payout, date: isoDate(DateTime.now()), placeId: '', refId: x.id, billMonth: mk),
+                                prefill: Txn(
+                                    id: newId('tx'),
+                                    type: tJamGet,
+                                    amount: x.payout,
+                                    date: isoDate(DateTime.now()),
+                                    placeId: '',
+                                    refId: x.id,
+                                    billMonth: mk),
                                 contextLine: 'قبضت جمعية ${x.name} (مش دخل جديد — دي فلوسك)');
                             if (mounted) setState(() {});
                           },
@@ -9510,12 +10362,13 @@ class _GoalsScreenState extends State<GoalsScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('التحويش (الحصالة)')),
-        floatingActionButton: FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('هدف جديد')),
+        floatingActionButton:
+            FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('هدف جديد')),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
-          const Text('الفلوس بتخرج من المكان للحصالة — مش صرف. والسحب منها بيرجعها لمكان.', style: TextStyle(color: C.muted, fontSize: 12)),
+          Text('الفلوس بتخرج من المكان للحصالة — مش صرف. والسحب منها بيرجعها لمكان.', style: TextStyle(color: C.muted, fontSize: 12)),
           const SizedBox(height: 8),
           if (d.goals.isEmpty)
-            const Padding(padding: EdgeInsets.all(24), child: Text('مفيش أهداف', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+            Padding(padding: EdgeInsets.all(24), child: Text('مفيش أهداف', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
           for (final g in d.goals)
             Builder(builder: (_) {
               final sv = d.goalSaved(g.id);
@@ -9553,11 +10406,15 @@ class _RecurringScreenState extends State<RecurringScreen> {
   MoneyData get d => widget.shell.own;
 
   Future<void> edit([Recurring? x]) async {
-    final r = await fieldsDialog(context, x == null ? 'مصروف متكرر جديد' : 'تعديل', [
-      FSpec('name', 'اسمه (إيجار، مصروف العيال…)', init: x?.name ?? ''),
-      FSpec('amount', 'المبلغ', kind: 'money', init: _m(x?.amount ?? 0)),
-      FSpec('day', 'يومه في الشهر', kind: 'int', init: '${x?.day ?? 1}'),
-    ], note: 'في يومه بيظهرلك «مستني موافقتك» — عمره ما بيتسجل لوحده.');
+    final r = await fieldsDialog(
+        context,
+        x == null ? 'مصروف متكرر جديد' : 'تعديل',
+        [
+          FSpec('name', 'اسمه (إيجار، مصروف العيال…)', init: x?.name ?? ''),
+          FSpec('amount', 'المبلغ', kind: 'money', init: _m(x?.amount ?? 0)),
+          FSpec('day', 'يومه في الشهر', kind: 'int', init: '${x?.day ?? 1}'),
+        ],
+        note: 'في يومه بيظهرلك «مستني موافقتك» — عمره ما بيتسجل لوحده.');
     if (r == null || !mounted) return;
     final y = x ?? Recurring(id: newId('rc'), name: '');
     y.name = r['name']!;
@@ -9590,13 +10447,14 @@ class _RecurringScreenState extends State<RecurringScreen> {
     final mk = monthKeyOf(DateTime.now());
     return Scaffold(
       appBar: AppBar(title: const Text('مصروفات متكررة')),
-      floatingActionButton: FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('متكرر جديد')),
+      floatingActionButton:
+          FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: const Text('متكرر جديد')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
-        const Text('إيجار، نت، مصروف العيال… في يومه بيطلع في الرئيسية «مستني موافقتك» — بتراجعه وتدوس «سجّل».',
+        Text('إيجار، نت، مصروف العيال… في يومه بيطلع في الرئيسية «مستني موافقتك» — بتراجعه وتدوس «سجّل».',
             style: TextStyle(color: C.muted, fontSize: 12)),
         const SizedBox(height: 8),
         if (d.recurring.isEmpty)
-          const Padding(padding: EdgeInsets.all(24), child: Text('مفيش متكرر', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+          Padding(padding: EdgeInsets.all(24), child: Text('مفيش متكرر', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
         for (final r in d.recurring)
           planCard(
             color: r.active ? C.gold : C.line,
@@ -9606,7 +10464,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(r.name, style: const TextStyle(fontWeight: FontWeight.w800)),
                 Text('${egp(r.amount)} • يوم ${r.day} • ${r.group} • من ${d.placeName(r.placeId)}',
-                    style: const TextStyle(color: C.muted, fontSize: 12)),
+                    style: TextStyle(color: C.muted, fontSize: 12)),
                 Text(d.recurringDone(r, mk) ? '${monthLabel(mk)}: خلص' : '${monthLabel(mk)}: لسه',
                     style: TextStyle(color: d.recurringDone(r, mk) ? C.emerald : C.gold, fontSize: 12)),
               ])),
@@ -9625,7 +10483,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
                     await widget.shell.persist();
                     setState(() {});
                   },
-                  icon: const Icon(Icons.delete_outline_rounded, color: C.muted)),
+                  icon: Icon(Icons.delete_outline_rounded, color: C.muted)),
             ]),
           ),
       ]),
@@ -9688,11 +10546,13 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
       floatingActionButton: FloatingActionButton.extended(onPressed: add, icon: const Icon(Icons.add_rounded), label: const Text('بند')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 100), children: [
         MonthSwitcher(month: mk, onChanged: (m) => setState(() => mk = m)),
-        const Text('بتتحسب من صرف التليفونين (لو استلمت نسخة التاني). فلوس الأمانة والتحويش والجمعيات مش داخلة.',
+        Text('بتتحسب من صرف التليفونين (لو استلمت نسخة التاني). فلوس الأمانة والتحويش والجمعيات مش داخلة.',
             style: TextStyle(color: C.muted, fontSize: 12)),
         const SizedBox(height: 8),
         if (st.isEmpty)
-          const Padding(padding: EdgeInsets.all(24), child: Text('مفيش ميزانية — دوس «بند»', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
+          Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('مفيش ميزانية — دوس «بند»', textAlign: TextAlign.center, style: TextStyle(color: C.muted))),
         for (final b in st)
           planCard(
             color: b.level >= 100 ? C.red : (b.level >= 80 ? C.gold : C.emerald),
@@ -9700,12 +10560,14 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
                 Expanded(child: Text(b.key, style: const TextStyle(fontWeight: FontWeight.w800))),
-                Text('${b.pct}%', style: TextStyle(fontWeight: FontWeight.w900, color: b.level >= 100 ? C.red : (b.level >= 80 ? C.gold : C.emerald))),
+                Text('${b.pct}%',
+                    style: TextStyle(fontWeight: FontWeight.w900, color: b.level >= 100 ? C.red : (b.level >= 80 ? C.gold : C.emerald))),
               ]),
               const SizedBox(height: 4),
               progressBar(b.spent / b.limit, b.level >= 100 ? C.red : (b.level >= 80 ? C.gold : C.emerald)),
               const SizedBox(height: 2),
-              Text('${egp(b.spent)} من ${egp(b.limit)} • فاضل ${egp(max(0, b.limit - b.spent))}', style: const TextStyle(color: C.muted, fontSize: 12)),
+              Text('${egp(b.spent)} من ${egp(b.limit)} • فاضل ${egp(max(0, b.limit - b.spent))}',
+                  style: TextStyle(color: C.muted, fontSize: 12)),
             ]),
           ),
       ]),
@@ -9715,8 +10577,14 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
 
 // ---------- (E) الرسوم ----------
 const List<Color> kChartColors = [
-  Color(0xFF2BC0A0), Color(0xFFE0B04A), Color(0xFF4FA3E0), Color(0xFFE0605A),
-  Color(0xFF9C7BE0), Color(0xFF6FD06F), Color(0xFFE08A3C), Color(0xFF8A9BA8),
+  Color(0xFF2BC0A0),
+  Color(0xFFE0B04A),
+  Color(0xFF4FA3E0),
+  Color(0xFFE0605A),
+  Color(0xFF9C7BE0),
+  Color(0xFF6FD06F),
+  Color(0xFFE08A3C),
+  Color(0xFF8A9BA8),
 ];
 
 class PiePainter extends CustomPainter {
@@ -9752,7 +10620,8 @@ class BarsPainter extends CustomPainter {
     final w = size.width / n;
     for (var i = 0; i < n; i++) {
       final h = size.height * values[i] / mx;
-      final rect = RRect.fromRectAndRadius(Rect.fromLTWH(size.width - (i + 1) * w + w * 0.2, size.height - h, w * 0.6, h), const Radius.circular(6));
+      final rect =
+          RRect.fromRectAndRadius(Rect.fromLTWH(size.width - (i + 1) * w + w * 0.2, size.height - h, w * 0.6, h), const Radius.circular(6));
       canvas.drawRRect(rect, Paint()..color = i == highlight ? C.gold : C.emerald.withValues(alpha: 0.55));
     }
   }
@@ -9788,20 +10657,25 @@ class _ChartsScreenState extends State<ChartsScreen> {
       appBar: AppBar(title: const Text('رسوم الصرف')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 6, 16, 40), children: [
         MonthSwitcher(month: mk, onChanged: (m) => setState(() => mk = m)),
-        const Text('صرفك بس (مصروفات + فواتير + سحب) — الأمانات والتحويش والجمعيات والتحويلات مش داخلة.',
+        Text('صرفك بس (مصروفات + فواتير + سحب) — الأمانات والتحويش والجمعيات والتحويلات مش داخلة.',
             style: TextStyle(color: C.muted, fontSize: 12)),
         const SectionTitle('الصرف حسب البند'),
         if (pieV.isEmpty)
-          const Padding(padding: EdgeInsets.all(20), child: Text('مفيش صرف الشهر ده', textAlign: TextAlign.center, style: TextStyle(color: C.muted)))
+          Padding(
+              padding: EdgeInsets.all(20), child: Text('مفيش صرف الشهر ده', textAlign: TextAlign.center, style: TextStyle(color: C.muted)))
         else ...[
           SizedBox(height: 200, child: CustomPaint(painter: PiePainter(pieV), child: const SizedBox.expand())),
           const SizedBox(height: 10),
           for (var i = 0; i < pieL.length; i++)
             Row(children: [
-              Container(width: 12, height: 12, decoration: BoxDecoration(color: kChartColors[i % kChartColors.length], borderRadius: BorderRadius.circular(3))),
+              Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(color: kChartColors[i % kChartColors.length], borderRadius: BorderRadius.circular(3))),
               const SizedBox(width: 8),
               Expanded(child: Text(pieL[i], style: const TextStyle(fontSize: 13))),
-              Text('${egp(pieV[i])} • ${(pieV[i] * 100 / max(1, s.totalSpend)).round()}%', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              Text('${egp(pieV[i])} • ${(pieV[i] * 100 / max(1, s.totalSpend)).round()}%',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             ]),
         ],
         const SectionTitle('الشهر ده والشهر اللي فات'),
@@ -9821,8 +10695,10 @@ class _ChartsScreenState extends State<ChartsScreen> {
                   const SizedBox(height: 2),
                   progressBar((s.byGroup[g] ?? 0) / max(1, max(s.byGroup[g] ?? 0, prev.byGroup[g] ?? 0)), C.gold),
                   const SizedBox(height: 2),
-                  progressBar((prev.byGroup[g] ?? 0) / max(1, max(s.byGroup[g] ?? 0, prev.byGroup[g] ?? 0)), C.emerald.withValues(alpha: 0.6)),
-                  Text('ده: ${egp(s.byGroup[g] ?? 0)} • اللي فات: ${egp(prev.byGroup[g] ?? 0)}', style: const TextStyle(color: C.muted, fontSize: 12)),
+                  progressBar(
+                      (prev.byGroup[g] ?? 0) / max(1, max(s.byGroup[g] ?? 0, prev.byGroup[g] ?? 0)), C.emerald.withValues(alpha: 0.6)),
+                  Text('ده: ${egp(s.byGroup[g] ?? 0)} • اللي فات: ${egp(prev.byGroup[g] ?? 0)}',
+                      style: TextStyle(color: C.muted, fontSize: 12)),
                 ]),
               ),
           ]),
@@ -9833,7 +10709,8 @@ class _ChartsScreenState extends State<ChartsScreen> {
           for (var i = 0; i < months.length; i++)
             Expanded(
                 child: Column(children: [
-              Text(arabicMonths[monthFirst(months[i]).month - 1], textAlign: TextAlign.center, style: const TextStyle(fontSize: 10.5, color: C.muted)),
+              Text(arabicMonths[monthFirst(months[i]).month - 1],
+                  textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: C.muted)),
               Text(money(mv[i]), textAlign: TextAlign.center, style: const TextStyle(fontSize: 10.5)),
             ])),
         ]),
@@ -9876,8 +10753,7 @@ class _BillDialogState extends State<BillDialog> {
           avatar: const Icon(Icons.person_add_alt_1_rounded, size: 18),
           label: const Text('حد تاني'),
           onPressed: () async {
-            final n = await askText(context, 'اسم الشخص (الفاتورة بتتدفع من فلوسه)',
-                hint: 'من قايمة الناس أو اسم جديد — بيتحفظ');
+            final n = await askText(context, 'اسم الشخص (الفاتورة بتتدفع من فلوسه)', hint: 'من قايمة الناس أو اسم جديد — بيتحفظ');
             if (n == null) return;
             final p = d.addTrustPerson(n);
             if (p != null) setState(() => owner = p.id);
@@ -9885,7 +10761,7 @@ class _BillDialogState extends State<BillDialog> {
         ),
       ]),
       if (owner.isNotEmpty)
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(top: 4),
           child: Text('بتتدفع من أمانته ومش بتتحسب من صرفك', style: TextStyle(color: C.muted, fontSize: 11.5)),
         ),
@@ -9900,16 +10776,18 @@ class _BillDialogState extends State<BillDialog> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 6, children: [
             for (final s in widget.names)
-              ActionChip(label: Text(s), onPressed: () => setState(() {
-                    name.text = s;
-                    if (s.contains('نت') || s.contains('باقة')) kind = 'نت';
-                  })),
+              ActionChip(
+                  label: Text(s),
+                  onPressed: () => setState(() {
+                        name.text = s;
+                        if (s.contains('نت') || s.contains('باقة')) kind = 'نت';
+                      })),
           ]),
           const SizedBox(height: 8),
           TextField(
               controller: name,
-              decoration: const InputDecoration(
-                  labelText: 'اسم الفاتورة (اختار أو اكتب)', helperText: 'أي اسم جديد بيتحفظ ويطلعلك في الاختيارات')),
+              decoration:
+                  const InputDecoration(labelText: 'اسم الفاتورة (اختار أو اكتب)', helperText: 'أي اسم جديد بيتحفظ ويطلعلك في الاختيارات')),
           const SizedBox(height: 10),
           SegmentedButton<String>(
             segments: const [
@@ -10001,7 +10879,7 @@ class _MonthTabState extends State<MonthTab> {
             padding: const EdgeInsets.all(18),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Text('الشيت اتحفظ', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              Text(f.path, style: const TextStyle(color: C.muted, fontSize: 12)),
+              Text(f.path, style: TextStyle(color: C.muted, fontSize: 12)),
               const SizedBox(height: 12),
               FilledButton.icon(
                   onPressed: () {
@@ -10043,12 +10921,13 @@ class _MonthTabState extends State<MonthTab> {
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Text('نسخ التليفون التاني اللي لقيناها', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            const Text('من واتساب و Download — نزّل الملف من الشات الأول', style: TextStyle(color: C.muted, fontSize: 12)),
+            Text('من واتساب و Download — نزّل الملف من الشات الأول', style: TextStyle(color: C.muted, fontSize: 12)),
             const SizedBox(height: 10),
             if (files.isEmpty)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.all(16),
-                child: Text('مفيش ملفات. خلي التليفون التاني يدوس «ابعت نسختي» ويبعتها على واتساب، '
+                child: Text(
+                    'مفيش ملفات. خلي التليفون التاني يدوس «ابعت نسختي» ويبعتها على واتساب، '
                     'وانت افتح الملف في الشات مرة (عشان يتنزل) وارجع هنا.',
                     style: TextStyle(color: C.muted)),
               ),
@@ -10056,10 +10935,12 @@ class _MonthTabState extends State<MonthTab> {
               child: ListView(shrinkWrap: true, children: [
                 for (final f in files)
                   ListTile(
-                    leading: const Icon(Icons.description_rounded, color: C.gold),
+                    leading: Icon(Icons.description_rounded, color: C.gold),
                     title: Text(f.label, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text('اتعمل ${arDate(f.when)} ${two(f.when.hour)}:${two(f.when.minute)}',
-                        style: const TextStyle(color: C.muted, fontSize: 12)),
+                    subtitle: Text(
+                        'اتعمل ${arDate(f.when)} ${two(f.when.hour)}:${two(f.when.minute)} • ${agoDaysText(daysBetweenIso(isoDate(f.when), isoDate(DateTime.now())))}'
+                        '${d.isOlderThanHeld(f.json) ? '\n⚠️ أقدم من اللي عندك' : ''}',
+                        style: TextStyle(color: d.isOlderThanHeld(f.json) ? C.red : C.muted, fontSize: 12)),
                     onTap: () => Navigator.pop(c, f),
                   ),
               ]),
@@ -10069,11 +10950,19 @@ class _MonthTabState extends State<MonthTab> {
       ),
     );
     if (pick == null) return;
+    // v23: نسخة أقدم من اللي عندي ← هترجّع شهور التليفون التاني لورا
+    if (d.isOlderThanHeld(pick.json) && mounted) {
+      final ok = await confirmDialog(context, 'النسخة دي أقدم من اللي عندك',
+          'عندك نسخة أحدث من ${pick.label}. لو أخدت دي هترجّع أرقامه لورا.\nالأحسن تدوس «تحديث» أو تطلب منه يبعت نسخة جديدة.',
+          yes: 'خدها برضو', danger: true);
+      if (!ok) return;
+    }
     final key = '${pick.json['phoneId']}|${pick.json['month']}';
     final old = pick.json['type'] == 'month' ? d.imported[key] : null;
     if (old != null && mounted) {
-      final ok = await confirmDialog(context, 'الشهر ده متضاف قبل كده',
-          'هيتبدل القديم (${old.txns.length} عملية) بالجديد — مفيش تكرار. تكمل؟', yes: 'بدّله');
+      final ok = await confirmDialog(
+          context, 'الشهر ده متضاف قبل كده', 'هيتبدل القديم (${old.txns.length} عملية) بالجديد — مفيش تكرار. تكمل؟',
+          yes: 'بدّله');
       if (!ok) return;
     }
     final r = d.importCopyJson(pick.json);
@@ -10097,9 +10986,9 @@ class _MonthTabState extends State<MonthTab> {
   Widget _trWarn(String m) => Padding(
         padding: const EdgeInsets.only(top: 4, bottom: 2),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(Icons.warning_amber_rounded, color: C.red, size: 18),
+          Icon(Icons.warning_amber_rounded, color: C.red, size: 18),
           const SizedBox(width: 6),
-          Expanded(child: Text(m, style: const TextStyle(color: C.red, fontSize: 12))),
+          Expanded(child: Text(m, style: TextStyle(color: C.red, fontSize: 12))),
         ]),
       );
 
@@ -10117,15 +11006,16 @@ class _MonthTabState extends State<MonthTab> {
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
-          gradient: const LinearGradient(colors: [Color(0xFF3B2A06), Color(0xFF0B3B38)], begin: Alignment.topRight, end: Alignment.bottomLeft),
+          gradient: LinearGradient(colors: C.heroGold, begin: Alignment.topRight, end: Alignment.bottomLeft),
           border: Border.all(color: C.gold.withValues(alpha: 0.6)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(imports.isEmpty ? 'إجمالي الصرف' : 'إجمالي الصرف (التليفونين)', style: const TextStyle(color: C.muted, fontWeight: FontWeight.w700)),
+          Text(imports.isEmpty ? 'إجمالي الصرف' : 'إجمالي الصرف (التليفونين)',
+              style: TextStyle(color: C.muted, fontWeight: FontWeight.w700)),
           FittedBox(
               fit: BoxFit.scaleDown,
               alignment: AlignmentDirectional.centerStart,
-              child: Text(egp(all.totalSpend), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: C.gold))),
+              child: Text(egp(all.totalSpend), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: C.gold))),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 6, children: [
             Pill('مصروفات ${money(all.expenses)}', color: C.red),
@@ -10137,44 +11027,48 @@ class _MonthTabState extends State<MonthTab> {
       const SizedBox(height: 8),
       OutlinedButton.icon(
         onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChartsScreen(shell: sh))),
-        icon: const Icon(Icons.pie_chart_rounded, color: C.gold),
+        icon: Icon(Icons.pie_chart_rounded, color: C.gold),
         label: const Text('الرسوم (حسب البند + مقارنة بالشهر اللي فات)'),
       ),
       const SectionTitle('حسب التليفون'),
       _phoneRow(sh.viewOnly ? d.badgeName : '${d.badgeName} (ده)', own, C.gold),
       for (final m in imports)
-        _phoneRow('${m.phoneName} • استلمته ${arDateShort(m.exportedAt.length >= 10 ? m.exportedAt.substring(0, 10) : isoDate(DateTime.now()))}',
-            d.importedSummary(m), C.emerald,
-            onRemove: sh.viewOnly ? null : () async {
-              final ok = await confirmDialog(context, 'تشيل ملف ${m.phoneName}؟', 'هيتشال من إجمالي ${monthLabel(mk)} بس',
-                  yes: 'شيله', danger: true);
-              if (!ok) return;
-              d.imported.remove(m.key);
-              await sh.persist();
-            }),
+        _phoneRow(
+            '${m.phoneName} • استلمته ${arDateShort(m.exportedAt.length >= 10 ? m.exportedAt.substring(0, 10) : isoDate(DateTime.now()))}',
+            d.importedSummary(m),
+            C.emerald,
+            onRemove: sh.viewOnly
+                ? null
+                : () async {
+                    final ok = await confirmDialog(context, 'تشيل ملف ${m.phoneName}؟', 'هيتشال من إجمالي ${monthLabel(mk)} بس',
+                        yes: 'شيله', danger: true);
+                    if (!ok) return;
+                    d.imported.remove(m.key);
+                    await sh.persist();
+                  }),
       if (!sh.viewOnly)
-      Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: FilledButton.icon(
-          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
-          onPressed: busy ? null : sh.syncNow,
-          icon: const Icon(Icons.sync_rounded),
-          label: const Text('تحديث', style: TextStyle(fontWeight: FontWeight.w800)),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
+            onPressed: busy ? null : sh.syncNow,
+            icon: const Icon(Icons.sync_rounded),
+            label: const Text('تحديث', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
         ),
-      ),
       if (!sh.viewOnly)
-      Wrap(alignment: WrapAlignment.center, children: [
-        TextButton.icon(
-          onPressed: busy ? null : receiveMonth,
-          icon: const Icon(Icons.download_rounded, size: 18),
-          label: const Text('استلم ملف بإيدك'),
-        ),
-        TextButton.icon(
-          onPressed: busy ? null : sh.receiveTransfer,
-          icon: const Icon(Icons.install_mobile_rounded, size: 18, color: C.emerald),
-          label: const Text('استلم تحويل'),
-        ),
-      ]),
+        Wrap(alignment: WrapAlignment.center, children: [
+          TextButton.icon(
+            onPressed: busy ? null : receiveMonth,
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('استلم ملف بإيدك'),
+          ),
+          TextButton.icon(
+            onPressed: busy ? null : sh.receiveTransfer,
+            icon: Icon(Icons.install_mobile_rounded, size: 18, color: C.emerald),
+            label: const Text('استلم تحويل'),
+          ),
+        ]),
       if (tc.sent > 0 || tc.received > 0 || tc.otherSent > 0 || tc.ownReceived > 0)
         Padding(
           padding: const EdgeInsets.only(top: 10),
@@ -10183,24 +11077,28 @@ class _MonthTabState extends State<MonthTab> {
             decoration: BoxDecoration(
               color: C.card,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: (tc.hasOther && (tc.sent != tc.received || tc.otherSent != tc.ownReceived) ? C.red : C.blue).withValues(alpha: 0.6)),
+              border: Border.all(
+                  color:
+                      (tc.hasOther && (tc.sent != tc.received || tc.otherSent != tc.ownReceived) ? C.red : C.blue).withValues(alpha: 0.6)),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (tc.sent > 0 || tc.received > 0) ...[
                 _trRow(Icons.send_to_mobile_rounded, 'انا حوّلت لـ ${d.otherName}', tc.sent, C.blue),
                 if (tc.hasOther) _trRow(Icons.install_mobile_rounded, '${d.otherName} استلم', tc.received, C.emerald),
                 if (tc.hasOther && tc.sent != tc.received)
-                  _trWarn('فرق ${balanceGuard.text((tc.sent - tc.received).abs())} — غالباً في تحويل لسه ماتسجلش عند ${d.otherName} (أو اتسجل في شهر تاني).'),
+                  _trWarn(
+                      'فرق ${balanceGuard.text((tc.sent - tc.received).abs())} — غالباً في تحويل لسه ماتسجلش عند ${d.otherName} (أو اتسجل في شهر تاني).'),
               ],
               if (tc.otherSent > 0 || tc.ownReceived > 0) ...[
                 if (tc.sent > 0 || tc.received > 0) const Divider(height: 14),
                 if (tc.hasOther) _trRow(Icons.send_to_mobile_rounded, '${d.otherName} حوّل ليّا', tc.otherSent, C.blue),
                 _trRow(Icons.install_mobile_rounded, 'انا استلمت', tc.ownReceived, C.emerald),
                 if (tc.hasOther && tc.otherSent != tc.ownReceived)
-                  _trWarn('فرق ${balanceGuard.text((tc.otherSent - tc.ownReceived).abs())} — دوس «تحديث» أو «استلم تحويل» عشان تسجّل اللي ناقص.'),
+                  _trWarn(
+                      'فرق ${balanceGuard.text((tc.otherSent - tc.ownReceived).abs())} — دوس «تحديث» أو «استلم تحويل» عشان تسجّل اللي ناقص.'),
               ],
               const SizedBox(height: 6),
-              const Text('التحويلات دي مش بتتحسب صرف — صرف كل تليفون بيتحسب مرة واحدة من نسخته.',
+              Text('التحويلات دي مش بتتحسب صرف — صرف كل تليفون بيتحسب مرة واحدة من نسخته.',
                   style: TextStyle(color: C.muted, fontSize: 11.5)),
             ]),
           ),
@@ -10208,7 +11106,17 @@ class _MonthTabState extends State<MonthTab> {
       if (all.byGroup.isNotEmpty) ...[
         const SectionTitle('حسب النوع'),
         for (final e in (all.byGroup.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
-          _bar(e.key, e.value, maxG, e.key == kGroupHome ? C.gold : e.key == kGroupWork ? C.blue : e.key == kGroupPersonal ? C.emerald : C.violet),
+          _bar(
+              e.key,
+              e.value,
+              maxG,
+              e.key == kGroupHome
+                  ? C.gold
+                  : e.key == kGroupWork
+                      ? C.blue
+                      : e.key == kGroupPersonal
+                          ? C.emerald
+                          : C.violet),
       ],
       if (all.byCategory.isNotEmpty) ...[
         const SectionTitle('حسب البند'),
@@ -10228,7 +11136,7 @@ class _MonthTabState extends State<MonthTab> {
             for (final e in (all.byPerson.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
               ListTile(
                   dense: true,
-                  leading: const Icon(Icons.person_rounded, color: C.emerald),
+                  leading: Icon(Icons.person_rounded, color: C.emerald),
                   title: Text(e.key),
                   trailing: Text(egp(e.value), style: const TextStyle(fontWeight: FontWeight.w800))),
           ]),
@@ -10238,22 +11146,92 @@ class _MonthTabState extends State<MonthTab> {
       Container(
         decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: C.line)),
         child: Column(children: [
-          ListTile(dense: true, title: const Text('اتضاف رصيد'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(all.added), showIcon: false, style: const TextStyle(color: C.emerald, fontWeight: FontWeight.w800))),
-          ListTile(dense: true, title: const Text('سلف اتدفعت'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(all.advancesGiven), showIcon: false, style: const TextStyle(color: C.violet, fontWeight: FontWeight.w800))),
-          ListTile(dense: true, title: const Text('سلف رجعت'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(all.advancesBack), showIcon: false, style: const TextStyle(color: C.emerald, fontWeight: FontWeight.w800))),
-          ListTile(dense: true, title: const Text('تحويلات بين الأماكن (مش صرف)'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(all.transfers), showIcon: false, style: const TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
+          ListTile(
+              dense: true,
+              title: const Text('اتضاف رصيد'),
+              trailing: MaskedAmount(
+                  keyId: 'report:flow',
+                  text: egp(all.added),
+                  showIcon: false,
+                  style: TextStyle(color: C.emerald, fontWeight: FontWeight.w800))),
+          ListTile(
+              dense: true,
+              title: const Text('سلف اتدفعت'),
+              trailing: MaskedAmount(
+                  keyId: 'report:flow',
+                  text: egp(all.advancesGiven),
+                  showIcon: false,
+                  style: TextStyle(color: C.violet, fontWeight: FontWeight.w800))),
+          ListTile(
+              dense: true,
+              title: const Text('سلف رجعت'),
+              trailing: MaskedAmount(
+                  keyId: 'report:flow',
+                  text: egp(all.advancesBack),
+                  showIcon: false,
+                  style: TextStyle(color: C.emerald, fontWeight: FontWeight.w800))),
+          ListTile(
+              dense: true,
+              title: const Text('تحويلات بين الأماكن (مش صرف)'),
+              trailing: MaskedAmount(
+                  keyId: 'report:flow',
+                  text: egp(all.transfers),
+                  showIcon: false,
+                  style: TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
           if (own.toPhone > 0)
-            ListTile(dense: true, title: Text('اتحول لـ ${d.otherName} (مش صرف)'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(own.toPhone), showIcon: false, style: const TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
+            ListTile(
+                dense: true,
+                title: Text('اتحول لـ ${d.otherName} (مش صرف)'),
+                trailing: MaskedAmount(
+                    keyId: 'report:flow',
+                    text: egp(own.toPhone),
+                    showIcon: false,
+                    style: TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
           if (own.fromPhone > 0)
-            ListTile(dense: true, title: Text('اتاستلم من ${d.otherName} (مش صرف)'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(own.fromPhone), showIcon: false, style: const TextStyle(color: C.emerald, fontWeight: FontWeight.w800))),
+            ListTile(
+                dense: true,
+                title: Text('اتاستلم من ${d.otherName} (مش صرف)'),
+                trailing: MaskedAmount(
+                    keyId: 'report:flow',
+                    text: egp(own.fromPhone),
+                    showIcon: false,
+                    style: TextStyle(color: C.emerald, fontWeight: FontWeight.w800))),
           if (own.trustIn > 0)
-            ListTile(dense: true, title: const Text('فلوس أمانة اتاستلمت (مش دخل)'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(own.trustIn), showIcon: false, style: const TextStyle(color: C.mine, fontWeight: FontWeight.w800))),
+            ListTile(
+                dense: true,
+                title: const Text('فلوس أمانة اتاستلمت (مش دخل)'),
+                trailing: MaskedAmount(
+                    keyId: 'report:flow',
+                    text: egp(own.trustIn),
+                    showIcon: false,
+                    style: TextStyle(color: C.mine, fontWeight: FontWeight.w800))),
           if (own.trustPay > 0)
-            ListTile(dense: true, title: const Text('اتدفع من الأمانات (مش صرف)'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(own.trustPay), showIcon: false, style: const TextStyle(color: C.mine, fontWeight: FontWeight.w800))),
+            ListTile(
+                dense: true,
+                title: const Text('اتدفع من الأمانات (مش صرف)'),
+                trailing: MaskedAmount(
+                    keyId: 'report:flow',
+                    text: egp(own.trustPay),
+                    showIcon: false,
+                    style: TextStyle(color: C.mine, fontWeight: FontWeight.w800))),
           if (own.saved > 0 || own.unsaved > 0)
-            ListTile(dense: true, title: const Text('التحويش (مش صرف)'), trailing: MaskedAmount(keyId: 'report:flow', text: egp(own.saved - own.unsaved), showIcon: false, style: const TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
+            ListTile(
+                dense: true,
+                title: const Text('التحويش (مش صرف)'),
+                trailing: MaskedAmount(
+                    keyId: 'report:flow',
+                    text: egp(own.saved - own.unsaved),
+                    showIcon: false,
+                    style: TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
           if (own.jamPaid > 0 || own.jamGot > 0)
-            ListTile(dense: true, title: const Text('الجمعيات: دفعت / قبضت'), trailing: MaskedAmount(keyId: 'report:flow', text: '${money(own.jamPaid)} / ${money(own.jamGot)}', showIcon: false, style: const TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
+            ListTile(
+                dense: true,
+                title: const Text('الجمعيات: دفعت / قبضت'),
+                trailing: MaskedAmount(
+                    keyId: 'report:flow',
+                    text: '${money(own.jamPaid)} / ${money(own.jamGot)}',
+                    showIcon: false,
+                    style: TextStyle(color: C.blue, fontWeight: FontWeight.w800))),
         ]),
       ),
       const SizedBox(height: 16),
@@ -10270,17 +11248,18 @@ class _MonthTabState extends State<MonthTab> {
         padding: const EdgeInsets.only(bottom: 8),
         child: Container(
           padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
-          decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withValues(alpha: 0.5))),
+          decoration:
+              BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withValues(alpha: 0.5))),
           child: Row(children: [
             Icon(Icons.phone_android_rounded, color: c),
             const SizedBox(width: 10),
             Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(name, style: const TextStyle(fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text('${s.count} عملية', style: const TextStyle(color: C.muted, fontSize: 12)),
+              Text('${s.count} عملية', style: TextStyle(color: C.muted, fontSize: 12)),
             ])),
             Text(egp(s.totalSpend), style: TextStyle(fontWeight: FontWeight.w900, color: c)),
-            if (onRemove != null) IconButton(onPressed: onRemove, icon: const Icon(Icons.close_rounded, color: C.muted, size: 20)),
+            if (onRemove != null) IconButton(onPressed: onRemove, icon: Icon(Icons.close_rounded, color: C.muted, size: 20)),
           ]),
         ),
       );
@@ -10365,13 +11344,12 @@ class _StartBalancesScreenState extends State<StartBalancesScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('ابدأ بأرصدتك')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 120), children: [
-        const Text('اكتب الفلوس اللي معاك دلوقتي في كل مكان. ده «رصيد البداية» — وبعد كده سجّل المصروف والسحب والإضافة عادي.',
+        Text('اكتب الفلوس اللي معاك دلوقتي في كل مكان. ده «رصيد البداية» — وبعد كده سجّل المصروف والسحب والإضافة عادي.',
             style: TextStyle(color: C.muted)),
         if (d.txns.isNotEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 8),
-            child: Text('خد بالك: عندك عمليات متسجلة — رصيد المكان = البداية + العمليات.',
-                style: TextStyle(color: C.gold, fontSize: 12)),
+            child: Text('خد بالك: عندك عمليات متسجلة — رصيد المكان = البداية + العمليات.', style: TextStyle(color: C.gold, fontSize: 12)),
           ),
         const SizedBox(height: 12),
         for (final p in places)
@@ -10399,11 +11377,11 @@ class _StartBalancesScreenState extends State<StartBalancesScreen> {
           child: Row(children: [
             const Text('الإجمالي', style: TextStyle(fontWeight: FontWeight.w800)),
             const Spacer(),
-            Text(egp(total), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: C.gold)),
+            Text(egp(total), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: C.gold)),
           ]),
         ),
         const SizedBox(height: 8),
-        const Text('عايز مكان تاني (فودافون كاش، بنك تاني…)؟ ضيفه من الإعدادات في جزء «الأماكن»، وهيظهر هنا.',
+        Text('عايز مكان تاني (فودافون كاش، بنك تاني…)؟ ضيفه من الإعدادات في جزء «الأماكن»، وهيظهر هنا.',
             style: TextStyle(color: C.muted, fontSize: 12)),
       ]),
       bottomNavigationBar: SafeArea(
@@ -10421,6 +11399,102 @@ class _StartBalancesScreenState extends State<StartBalancesScreen> {
   }
 }
 
+// ==================== v23: تذكير «مسجلتش امبارح» + عمر نسخة التليفون التاني ====================
+// كله بالتاريخ بس (من غير ساعات) عشان تغيير الساعة الصيفي مايلخبطش الأيام.
+
+const List<String> kWeekdaysFull = ['الاتنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+
+DateTime dayOnly(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+
+DateTime? isoDayUtc(String s) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(s);
+  if (m == null) return null;
+  return DateTime.utc(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
+}
+
+String isoOfDay(DateTime d) => '${d.year}-${two(d.month)}-${two(d.day)}';
+
+/// عدد الأيام بين يومين (تاريخ بس)
+int daysBetweenIso(String a, String b) {
+  final x = isoDayUtc(a), y = isoDayUtc(b);
+  if (x == null || y == null) return 0;
+  return y.difference(x).inDays;
+}
+
+/// «الثلاثاء 8 ديسمبر»
+String arDayLong(String iso) {
+  final d = isoDayUtc(iso);
+  if (d == null) return iso;
+  return '${kWeekdaysFull[d.weekday - 1]} ${d.day} ${arabicMonths[d.month - 1]}';
+}
+
+/// «السبت 5/12»
+String arDayShort(String iso) {
+  final d = isoDayUtc(iso);
+  if (d == null) return iso;
+  return '${kWeekdaysFull[d.weekday - 1]} ${d.day}/${d.month}';
+}
+
+/// الأيام اللي مفيهاش ولا عملية متسجلة من التليفون ده: من آخر مرة اتفتح فيها التطبيق لحد امبارح.
+/// - لو أول مرة (مفيش «آخر فتحة») ← امبارح بس.
+/// - مابنرجعش قبل أول عملية اتسجلت خالص (تطبيق جديد مايتزنّش عليه).
+/// - بحد أقصى [maxDays] يوم.
+List<String> missedRecordDays({
+  required Iterable<String> recordedDays,
+  required DateTime today,
+  String lastOpen = '',
+  int maxDays = 31,
+}) {
+  final rec = <String>{};
+  String first = '';
+  for (final s in recordedDays) {
+    final d = isoDayUtc(s);
+    if (d == null) continue;
+    final k = isoOfDay(d);
+    rec.add(k);
+    if (first.isEmpty || k.compareTo(first) < 0) first = k;
+  }
+  if (rec.isEmpty) return const [];
+  final t = dayOnly(today);
+  final yesterday = t.subtract(const Duration(days: 1));
+  var start = yesterday;
+  final lo = isoDayUtc(lastOpen);
+  if (lo != null && lo.isBefore(yesterday)) start = lo;
+  final cap = yesterday.subtract(Duration(days: maxDays - 1));
+  if (start.isBefore(cap)) start = cap;
+  final f = isoDayUtc(first)!;
+  if (start.isBefore(f)) start = f;
+  final out = <String>[];
+  for (var d = start; !d.isAfter(yesterday); d = d.add(const Duration(days: 1))) {
+    final k = isoOfDay(d);
+    if (!rec.contains(k)) out.add(k);
+  }
+  return out;
+}
+
+/// نص التذكير
+String missedText(List<String> days, DateTime today) {
+  if (days.isEmpty) return '';
+  final y = isoOfDay(dayOnly(today).subtract(const Duration(days: 1)));
+  if (days.length == 1) {
+    if (days.first == y) return 'مسجلتش أي حاجة امبارح (${arDayLong(days.first)})';
+    return 'مسجلتش أي حاجة يوم ${arDayLong(days.first)}';
+  }
+  return 'مسجلتش حاجة في: ${days.map(arDayShort).join('، ')}';
+}
+
+/// «من النهارده / من امبارح / من 5 أيام»
+String agoDaysText(int n) {
+  if (n <= 0) return 'النهارده';
+  if (n == 1) return 'امبارح';
+  if (n == 2) return 'من يومين';
+  if (n <= 10) return 'من $n أيام';
+  return 'من $n يوم';
+}
+
+const String kLastOpenPref = 'a2r_money_last_open_day';
+const String kMissedPref = 'a2r_money_missed_v1';
+
 // ==================== الإعدادات ====================
 
 class SettingsScreen extends StatefulWidget {
@@ -10432,6 +11506,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   MoneyData get d => widget.shell.own;
+  bool busy = false;
 
   Future<void> save() async {
     await widget.shell.persist();
@@ -10521,7 +11596,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 decoration: const InputDecoration(labelText: 'رصيد البداية', suffixText: 'جنيه'),
               ),
               const SizedBox(height: 6),
-              const Text('رصيد البداية = الفلوس اللي كانت في المكان قبل ما تبدأ تسجّل. بعد كده استخدم «إضافة رصيد» و«سحب».',
+              Text('رصيد البداية = الفلوس اللي كانت في المكان قبل ما تبدأ تسجّل. بعد كده استخدم «إضافة رصيد» و«سحب».',
                   style: TextStyle(color: C.muted, fontSize: 12)),
             ]),
           ),
@@ -10576,7 +11651,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('من الأسرة'),
-                subtitle: const Text('بيظهر في «لمين؟» وفي تقرير الأسرة', style: TextStyle(fontSize: 12, color: C.muted)),
+                subtitle: Text('بيظهر في «لمين؟» وفي تقرير الأسرة', style: TextStyle(fontSize: 12, color: C.muted)),
                 value: fam,
                 onChanged: (v) => set(() => fam = v)),
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('طفل'), value: child, onChanged: (v) => set(() => child = v)),
@@ -10635,9 +11710,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> manageList(String title, List<String> list, String addTitle) async {
-    await Navigator.push(
-        context, MaterialPageRoute(builder: (_) => ChoicesScreen(title: title, list: list, addTitle: addTitle)));
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ChoicesScreen(title: title, list: list, addTitle: addTitle)));
     await save();
+  }
+
+  Future<void> fullBackupNow() async {
+    await getAppFolder(requestPermissions: true);
+    setState(() => busy = true);
+    final f = await writeFullBackup(d);
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (f == null) {
+      toast(context, 'النسخة الكاملة ماتعملتش — اسمح بصلاحية الملفات', bad: true);
+      return;
+    }
+    final share = await confirmDialog(context, 'اتعملت نسخة كاملة بالصور', 'اتحفظت في ${f.path}\nتبعتها لنفسك على واتساب كمان؟',
+        yes: 'ابعتها', no: 'خلاص');
+    if (share) await Share.shareXFiles([XFile(f.path, mimeType: 'application/zip')]);
   }
 
   Future<void> backupNow() async {
@@ -10648,11 +11737,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final m = File('${dir.path}/$kManualBackupName');
       await m.writeAsString(jsonEncode(backupPayload(d)), flush: true);
       if (!mounted) return;
-      final share = await confirmDialog(context, 'اتعملت نسخة', 'اتحفظت في ${m.path}\nتبعتها لنفسك على واتساب كمان؟',
-          yes: 'ابعتها', no: 'خلاص');
+      final share =
+          await confirmDialog(context, 'اتعملت نسخة', 'اتحفظت في ${m.path}\nتبعتها لنفسك على واتساب كمان؟', yes: 'ابعتها', no: 'خلاص');
       if (share) await Share.shareXFiles([XFile(m.path, mimeType: 'application/json')]);
     } catch (e) {
       if (mounted) toast(context, f == null ? 'النسخة ماتعملتش — اسمح بصلاحية الملفات' : 'اتعملت نسخة تلقائية', bad: f == null);
+    }
+  }
+
+  String _backupOwnerLine(Map<String, dynamic> j) {
+    final nm = '${j['phoneName'] ?? ''}'.trim();
+    switch (d.backupOwnerOf(j)) {
+      case 'other':
+        return '⚠️ من التليفون التاني${nm.isEmpty ? '' : ' «$nm»'}';
+      case 'unknown':
+        return 'من تليفون${nm.isEmpty ? '' : ' «$nm»'} (رقم مختلف — غالبًا التليفون ده قبل ما التطبيق يتمسح)';
+      default:
+        return 'من التليفون ده${nm.isEmpty ? '' : ' «$nm»'}';
     }
   }
 
@@ -10677,7 +11778,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Flexible(
               child: ListView(shrinkWrap: true, children: [
                 for (final b in list)
-                  ListTile(leading: const Icon(Icons.backup_rounded, color: C.emerald), title: Text(b.label), onTap: () => Navigator.pop(c, b)),
+                  ListTile(
+                      leading: Icon(Icons.backup_rounded, color: d.backupOwnerOf(b.json) == 'other' ? C.red : C.emerald),
+                      title: Text(b.label),
+                      subtitle: Text(_backupOwnerLine(b.json),
+                          style: TextStyle(color: d.backupOwnerOf(b.json) == 'other' ? C.red : C.muted, fontSize: 12)),
+                      onTap: () => Navigator.pop(c, b)),
               ]),
             ),
           ]),
@@ -10685,273 +11791,430 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (pick == null || !mounted) return;
-    final ok = await confirmDialog(context, 'ترجّع النسخة دي؟',
-        '${pick.label}\n\nالبيانات الحالية هتتحفظ الأول في نسخة «قبل الاسترجاع».',
+    // v23: نسخة التليفون التاني ← لو رجعت هيبقى التليفونين نفس الرقم والتحويلات هتترفض
+    if (d.backupOwnerOf(pick.json) == 'other') {
+      await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+                title: const Text('النسخة دي بتاعة التليفون التاني'),
+                content: Text('${_backupOwnerLine(pick.json)}\n\nلو رجعتها هنا التليفونين هيبقوا نفس التليفون، '
+                    'والمزامنة والتحويلات بينهم هتقف. رجّعها على التليفون بتاعها بس.\n\n'
+                    'لو عايز تشوف أرقامه: خليه يبعت نسخته ودوس «تحديث».'),
+                actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('تمام'))],
+              ));
+      return;
+    }
+    final ok = await confirmDialog(context, 'ترجّع النسخة دي؟', '${pick.label}\n\nالبيانات الحالية هتتحفظ الأول في نسخة «قبل الاسترجاع».',
         yes: 'رجّعها', danger: true);
     if (!ok) return;
-    await writeSafetyBackup(d);
-    final nd = MoneyData.fromJson(pick.json);
+    // v23: لو ماقدرناش نحفظ نسخة «قبل الاسترجاع» مانكملش من غير ما نسأل
+    final safe = await writeSafetyBackup(d);
+    if (safe == null && mounted) {
+      final go = await confirmDialog(
+          context, 'ماقدرناش نحفظ نسخة قبل الاسترجاع', 'لو كملت البيانات الحالية هتتبدل من غير نسخة احتياطية. تكمل؟',
+          yes: 'كمّل', danger: true);
+      if (!go) return;
+    }
+    MoneyData nd;
+    try {
+      nd = MoneyData.fromJson(pick.json);
+    } catch (_) {
+      if (mounted) toast(context, 'الملف ده بايظ — ماقدرناش نقراه', bad: true);
+      return;
+    }
     if (nd.role.isEmpty) nd.role = d.role;
+    await restorePhotosOf(pick);
     if (!mounted) return;
-    Navigator.pop(context);
+    Navigator.of(context).popUntil((r) => r.isFirst); // v23: يقفل صفحة القسم والإعدادات
     await widget.shell.widget.onReplace(nd);
+  }
+
+  /// v23: الإعدادات كروت — كل كارت بيفتح صفحته
+  final ValueNotifier<int> _tick = ValueNotifier<int>(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _tick.value++; // الصفحة الفرعية المفتوحة تتحدث هي كمان
+  }
+
+  @override
+  void dispose() {
+    _tick.dispose();
+    super.dispose();
+  }
+
+  List<Widget> _section(String id) {
+    switch (id) {
+      case 'places':
+        return [
+          SectionTitle('الأماكن (الأرصدة)',
+              trailing: TextButton.icon(onPressed: () => editPlace(), icon: const Icon(Icons.add_rounded), label: const Text('مكان'))),
+          for (final p in d.places)
+            ListTile(
+              leading: Icon(placeIcon(p.kind), color: p.archived ? C.muted : placeColor(p.kind)),
+              title: Text(p.name + (p.archived ? ' (مخفي)' : ''), style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('الرصيد ${balanceGuard.text(d.balanceOf(p.id))} • البداية ${balanceGuard.text(p.opening)}',
+                  style: TextStyle(color: C.muted, fontSize: 12)),
+              onTap: () => editPlace(p: p),
+              trailing: p.archived
+                  ? TextButton(
+                      onPressed: () async {
+                        p.archived = false;
+                        await save();
+                      },
+                      child: const Text('رجّعه'))
+                  : IconButton(icon: const Icon(Icons.delete_outline_rounded), onPressed: () => removePlace(p)),
+            ),
+          OutlinedButton.icon(
+            onPressed: () async {
+              if (balanceGuard.enabled && !await askPin(context, title: 'الرقم السري عشان تشوف الأرصدة')) return;
+              if (!context.mounted) return;
+              final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => StartBalancesScreen(data: d)));
+              if (ok == true) await save();
+            },
+            icon: const Icon(Icons.edit_note_rounded),
+            label: const Text('اكتب رصيد البداية لكل الأماكن مرة واحدة'),
+          ),
+        ];
+      case 'people':
+        return [
+          SectionTitle('الأسرة والناس',
+              trailing: TextButton.icon(onPressed: () => editPerson(), icon: const Icon(Icons.add_rounded), label: const Text('شخص'))),
+          if (d.people.isEmpty) Text('ضيف الأطفال وأفراد الأسرة عشان تعرف صرف كل واحد', style: TextStyle(color: C.muted)),
+          for (final p in d.people)
+            ListTile(
+              leading: Icon(p.child ? Icons.child_care_rounded : (p.family ? Icons.family_restroom_rounded : Icons.person_outline_rounded),
+                  color: p.child ? C.gold : C.emerald),
+              title: Text(p.name),
+              subtitle:
+                  Text(p.family ? (p.child ? 'طفل' : 'من الأسرة') : 'مش من الأسرة (سلف)', style: TextStyle(color: C.muted, fontSize: 12)),
+              onTap: () => editPerson(p: p),
+              trailing: IconButton(icon: const Icon(Icons.delete_outline_rounded), onPressed: () => removePerson(p)),
+            ),
+        ];
+      case 'cats':
+        return [
+          const SectionTitle('بنود المصروفات'),
+          for (final g in kGroups)
+            ListTile(
+              leading: Icon(Icons.category_rounded, color: C.gold),
+              title: Text('بنود $g'),
+              subtitle: Text((d.categories[g] ?? []).join('، '),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.muted, fontSize: 12)),
+              onTap: () => manageCategories(g),
+            ),
+        ];
+      case 'choices':
+        return [
+          const SectionTitle('الاختيارات المحفوظة'),
+          Text('أي حاجة بتكتبها جديدة وانت بتسجل بتتحفظ هنا لوحدها — تقدر تعدلها أو تمسحها.',
+              style: TextStyle(color: C.muted, fontSize: 12)),
+          ListTile(
+            leading: Icon(Icons.south_west_rounded, color: C.emerald),
+            title: const Text('الفلوس جاية منين (إضافة رصيد)'),
+            subtitle: Text(d.sources.isEmpty ? 'لسه مفيش' : d.sources.join('، '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.muted, fontSize: 12)),
+            onTap: () => manageList('الفلوس جاية منين', d.sources, 'مصدر جديد'),
+          ),
+          ListTile(
+            leading: Icon(Icons.outbox_rounded, color: C.red),
+            title: const Text('أسباب السحب'),
+            subtitle: Text(d.reasons.isEmpty ? 'لسه مفيش' : d.reasons.join('، '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.muted, fontSize: 12)),
+            onTap: () => manageList('أسباب السحب', d.reasons, 'سبب جديد'),
+          ),
+          ListTile(
+            leading: Icon(Icons.shopping_basket_rounded, color: C.emerald),
+            title: const Text('الأصناف (تفاصيل الصرف)'),
+            subtitle: Text(d.itemNames.isEmpty ? 'لسه مفيش' : d.itemNames.join('، '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.muted, fontSize: 12)),
+            onTap: () => manageList('الأصناف', d.itemNames, 'صنف جديد'),
+          ),
+          ListTile(
+            leading: Icon(Icons.receipt_long_rounded, color: C.gold),
+            title: const Text('أسماء الفواتير'),
+            subtitle: Text(d.billNames.isEmpty ? 'لسه مفيش' : d.billNames.join('، '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.muted, fontSize: 12)),
+            onTap: () => manageList('أسماء الفواتير', d.billNames, 'اسم فاتورة جديد'),
+          ),
+        ];
+      case 'sync':
+        return [
+          SectionTitle('المزامنة مع ${d.otherName}'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(children: [
+              Icon(Icons.history_rounded, color: C.gold, size: 18),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(d.peerCopyAgeLine(DateTime.now()),
+                      key: const ValueKey('peer-copy-age'), style: TextStyle(color: C.gold, fontWeight: FontWeight.w700, fontSize: 13))),
+            ]),
+          ),
+          Text(
+              '«تحديث» بياخد آخر نسخة من التليفون التاني من فولدر الاستلام. '
+              '«ابعت نسختي» بتبعت عملياتك وأرصدتك عشان التليفون التاني يقدر يتفرج عليها.',
+              style: TextStyle(color: C.muted, fontSize: 12)),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
+            onPressed: () async {
+              await widget.shell.syncNow();
+              if (mounted) setState(() {});
+            },
+            icon: const Icon(Icons.sync_rounded),
+            label: const Text('تحديث', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
+            onPressed: widget.shell.sendCopy,
+            icon: const Icon(Icons.ios_share_rounded),
+            label: Text('ابعت نسختي لـ ${d.otherName}',
+                textAlign: TextAlign.center, softWrap: true, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 13), side: BorderSide(color: C.blue.withValues(alpha: 0.7))),
+            onPressed: () async {
+              await widget.shell.openForm(tToPhone);
+              if (mounted) setState(() {});
+            },
+            icon: Icon(Icons.send_to_mobile_rounded, color: C.blue),
+            label: Text('حوّل فلوس لـ ${d.otherName}',
+                textAlign: TextAlign.center, softWrap: true, style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
+            onPressed: () async {
+              await widget.shell.receiveTransfer();
+              if (mounted) setState(() {});
+            },
+            icon: Icon(Icons.install_mobile_rounded, color: C.emerald),
+            label: Text('استلم تحويل من ${d.otherName}', textAlign: TextAlign.center, softWrap: true),
+          ),
+        ];
+      case 'lists':
+        return [
+          const SectionTitle('القوايم بين التليفونين'),
+          Text(
+              'ابعت الأسرة والبنود والفواتير والأماكن لتليفون تاني بدل ما تكتبهم من جديد. '
+              'من غير أي فلوس: لا أرصدة ولا عمليات ولا سلف.',
+              style: TextStyle(color: C.muted, fontSize: 12)),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            onPressed: () => sendListsFile(context, d),
+            icon: const Icon(Icons.ios_share_rounded),
+            label: const Text('ابعت القوايم لتليفون تاني'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final changed = await receiveListsFlow(context, d);
+              if (changed) await save();
+            },
+            icon: const Icon(Icons.playlist_add_rounded),
+            label: const Text('استلم القوايم من تليفون تاني'),
+          ),
+        ];
+      case 'alerts':
+        return [
+          const SectionTitle('التنبيهات'),
+          SwitchListTile(
+            title: const Text('نبّهني بمواعيد الدفع', style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text(
+                'الفواتير (بتاعتي وبتاعة الأمانات) والأقساط والجمعيات: يوم قبلها بالليل ويومها الصبح • '
+                'المتكرر يوم ميعاده • والميزانية لما تعدّي 80% و100%. ممكن تتأخر شوية (Android بيوفّر البطارية).',
+                style: TextStyle(color: C.muted, fontSize: 12)),
+            value: d.remindersOn,
+            onChanged: (v) async {
+              if (v) {
+                final ok = await Notifier.requestPermission();
+                if (!ok) {
+                  if (mounted) toast(context, 'لازم تسمح بالإشعارات للتطبيق من إعدادات الموبايل', bad: true);
+                  return;
+                }
+              }
+              d.remindersOn = v;
+              await save();
+              await Notifier.reschedule(d);
+              if (mounted) toast(context, v ? 'اتجدول ${d.reminderPlan(DateTime.now()).length} تنبيه' : 'التنبيهات اتقفلت');
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.install_mobile_rounded, color: C.emerald),
+            title: const Text('التحويلات اللي جاية تدخل فين؟'),
+            subtitle: Text(d.placeById(d.transferInPlaceId) == null ? 'اسألني كل مرة' : d.placeName(d.transferInPlaceId),
+                style: TextStyle(color: C.muted)),
+            onTap: () async {
+              final r = await showModalBottomSheet<String>(
+                context: context,
+                builder: (c) => SafeArea(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    ListTile(title: const Text('اسألني كل مرة'), onTap: () => Navigator.pop(c, '')),
+                    for (final p in d.activePlaces)
+                      ListTile(leading: Icon(placeIcon(p.kind)), title: Text(p.name), onTap: () => Navigator.pop(c, p.id)),
+                  ]),
+                ),
+              );
+              if (r == null) return;
+              d.transferInPlaceId = r;
+              await save();
+            },
+          ),
+          if (d.trIgnored.isNotEmpty)
+            ListTile(
+              leading: Icon(Icons.restore_rounded, color: C.muted),
+              title: Text('رجّع التحويلات اللي اتجاهلت (${d.trIgnored.length})'),
+              onTap: () async {
+                d.trIgnored.clear();
+                await save();
+              },
+            ),
+          ListTile(
+            leading: Icon(Icons.touch_app_rounded, color: C.gold),
+            title: Text('اختصار سريع من أيقونة التطبيق'),
+            subtitle: Text('دوس مطوّل على أيقونة A2R Money: «مصروف» أو «🎤 قول المصروف» — وتقدر تسحب الاختصار على الشاشة الرئيسية.',
+                style: TextStyle(color: C.muted, fontSize: 12)),
+          ),
+        ];
+      case 'phone':
+        return [
+          const SectionTitle('التليفون ده'),
+          ListTile(
+            leading: Icon(Icons.badge_rounded, color: C.emerald),
+            title: const Text('اسم التليفون'),
+            subtitle: Text(d.phoneName, style: TextStyle(color: C.muted)),
+            onTap: () async {
+              final n = await askText(context, 'اسم التليفون', initial: d.phoneName);
+              if (n == null) return;
+              d.phoneName = n;
+              await save();
+            },
+          ),
+          ListTile(
+            leading: Icon(Icons.folder_special_rounded, color: C.gold),
+            title: const Text('فولدر الاستلام (للتحديث)'),
+            subtitle: Text(d.syncFolder.isEmpty ? 'لسه ماتحددش — هيتسأل أول مرة تدوس «تحديث»' : d.syncFolder,
+                style: TextStyle(color: C.muted, fontSize: 12)),
+            onTap: () async {
+              await widget.shell.chooseSyncFolder();
+              if (mounted) setState(() {});
+            },
+          ),
+        ];
+      case 'pin':
+        return [
+          const SectionTitle('إخفاء الأرصدة'),
+          SwitchListTile(
+            secondary: Icon(Icons.lock_rounded, color: C.gold),
+            title: const Text('إخفاء الأرصدة برقم سري'),
+            subtitle: Text(
+                'الأرصدة تبان «••••••» — دوس على رصيد أي مكان واكتب الرقم السري: المكان ده بس يبان هو وعملياته ويفضل باين لحد ما تقفل البرنامج (أو تدوس عليه تخبّيه)',
+                style: TextStyle(color: C.muted, fontSize: 12)),
+            value: d.hasPin,
+            onChanged: togglePin,
+          ),
+          if (d.hasPin) ...[
+            ListTile(
+              leading: Icon(Icons.password_rounded, color: C.emerald),
+              title: const Text('غيّر الرقم السري'),
+              onTap: changePin,
+            ),
+            ListTile(
+              leading: Icon(Icons.help_outline_rounded, color: C.muted),
+              title: const Text('نسيت الرقم السري؟'),
+              onTap: forgotPin,
+            ),
+          ],
+        ];
+      case 'backup':
+        return [
+          const SectionTitle('النسخ الاحتياطي'),
+          Text('نسخة تلقائية كل يوم في «A2R Money/Backups» (آخر ١٤ يوم).', style: TextStyle(color: C.muted, fontSize: 12)),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(onPressed: backupNow, icon: const Icon(Icons.save_rounded), label: const Text('اعمل نسخة دلوقتي')),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+              onPressed: busy ? null : fullBackupNow,
+              icon: const Icon(Icons.photo_library_rounded),
+              label: const Text('نسخة كاملة بالصور (ZIP)')),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(onPressed: restore, icon: const Icon(Icons.restore_rounded), label: const Text('رجّع نسخة')),
+        ];
+      case 'theme':
+        return [
+          const SectionTitle('المظهر'),
+          Text('بيتحفظ على التليفون ده بس — مش بيتبعت في النسخة.', style: TextStyle(color: C.muted, fontSize: 12)),
+          const SizedBox(height: 6),
+          for (final o in kThemeOptions)
+            ListTile(
+              key: ValueKey('theme-${o[0]}'),
+              leading: Icon(themeModePref.value == o[0] ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                  color: themeModePref.value == o[0] ? C.gold : C.muted),
+              title: Text(o[1], style: const TextStyle(fontWeight: FontWeight.w700)),
+              onTap: () async {
+                await saveThemePref(o[0]);
+                if (mounted) setState(() {});
+              },
+            ),
+        ];
+    }
+    return const [];
+  }
+
+  List<(String, IconData, Color, String, String)> _cards() {
+    final cats = d.categories.values.fold<int>(0, (a, l) => a + l.length);
+    final choices = d.sources.length + d.reasons.length + d.itemNames.length + d.billNames.length;
+    return [
+      ('places', Icons.account_balance_wallet_rounded, C.emerald, 'الأماكن', '${d.activePlaces.length} مكان'),
+      ('people', Icons.family_restroom_rounded, C.gold, 'الأسرة والناس', d.people.isEmpty ? 'لسه مفيش' : '${d.people.length} شخص'),
+      ('cats', Icons.category_rounded, C.gold, 'بنود المصروفات', '$cats بند'),
+      ('choices', Icons.bookmarks_rounded, C.emerald, 'الاختيارات المحفوظة', choices == 0 ? 'لسه مفيش' : '$choices اختيار'),
+      ('sync', Icons.sync_rounded, C.blue, 'المزامنة مع ${d.otherName}', d.peerCopyAgeLine(DateTime.now())),
+      ('lists', Icons.playlist_add_check_rounded, C.emerald, 'القوايم بين التليفونين', 'من غير أي فلوس'),
+      ('alerts', Icons.notifications_active_rounded, C.gold, 'التنبيهات', d.remindersOn ? 'شغالة' : 'مقفولة'),
+      ('phone', Icons.phone_android_rounded, C.emerald, 'التليفون ده', d.phoneName),
+      ('theme', Icons.palette_rounded, C.gold, 'المظهر', themeLabel(themeModePref.value)),
+      ('pin', Icons.lock_rounded, C.gold, 'إخفاء الأرصدة', d.hasPin ? 'برقم سري' : 'مقفول'),
+      ('backup', Icons.backup_rounded, C.emerald, 'النسخ الاحتياطي', 'تلقائي كل يوم'),
+    ];
+  }
+
+  void _openSection(String id, String title) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsSectionPage(title: title, tick: _tick, items: () => _section(id))));
   }
 
   @override
   Widget build(BuildContext context) {
+    final cards = _cards();
     return Scaffold(
       appBar: AppBar(title: const Text('الإعدادات')),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
-        SectionTitle('الأماكن (الأرصدة)',
-            trailing: TextButton.icon(onPressed: () => editPlace(), icon: const Icon(Icons.add_rounded), label: const Text('مكان'))),
-        for (final p in d.places)
-          ListTile(
-            leading: Icon(placeIcon(p.kind), color: p.archived ? C.muted : placeColor(p.kind)),
-            title: Text(p.name + (p.archived ? ' (مخفي)' : ''), style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text('الرصيد ${balanceGuard.text(d.balanceOf(p.id))} • البداية ${balanceGuard.text(p.opening)}', style: const TextStyle(color: C.muted, fontSize: 12)),
-            onTap: () => editPlace(p: p),
-            trailing: p.archived
-                ? TextButton(
-                    onPressed: () async {
-                      p.archived = false;
-                      await save();
-                    },
-                    child: const Text('رجّعه'))
-                : IconButton(icon: const Icon(Icons.delete_outline_rounded), onPressed: () => removePlace(p)),
-          ),
-        OutlinedButton.icon(
-          onPressed: () async {
-            if (balanceGuard.enabled && !await askPin(context, title: 'الرقم السري عشان تشوف الأرصدة')) return;
-            if (!context.mounted) return;
-            final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => StartBalancesScreen(data: d)));
-            if (ok == true) await save();
-          },
-          icon: const Icon(Icons.edit_note_rounded),
-          label: const Text('اكتب رصيد البداية لكل الأماكن مرة واحدة'),
-        ),
-        SectionTitle('الأسرة والناس',
-            trailing: TextButton.icon(onPressed: () => editPerson(), icon: const Icon(Icons.add_rounded), label: const Text('شخص'))),
-        if (d.people.isEmpty) const Text('ضيف الأطفال وأفراد الأسرة عشان تعرف صرف كل واحد', style: TextStyle(color: C.muted)),
-        for (final p in d.people)
-          ListTile(
-            leading: Icon(p.child ? Icons.child_care_rounded : (p.family ? Icons.family_restroom_rounded : Icons.person_outline_rounded),
-                color: p.child ? C.gold : C.emerald),
-            title: Text(p.name),
-            subtitle: Text(p.family ? (p.child ? 'طفل' : 'من الأسرة') : 'مش من الأسرة (سلف)', style: const TextStyle(color: C.muted, fontSize: 12)),
-            onTap: () => editPerson(p: p),
-            trailing: IconButton(icon: const Icon(Icons.delete_outline_rounded), onPressed: () => removePerson(p)),
-          ),
-        const SectionTitle('بنود المصروفات'),
-        for (final g in kGroups)
-          ListTile(
-            leading: const Icon(Icons.category_rounded, color: C.gold),
-            title: Text('بنود $g'),
-            subtitle: Text((d.categories[g] ?? []).join('، '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-            onTap: () => manageCategories(g),
-          ),
-        const SectionTitle('الاختيارات المحفوظة'),
-        const Text('أي حاجة بتكتبها جديدة وانت بتسجل بتتحفظ هنا لوحدها — تقدر تعدلها أو تمسحها.',
-            style: TextStyle(color: C.muted, fontSize: 12)),
-        ListTile(
-          leading: const Icon(Icons.south_west_rounded, color: C.emerald),
-          title: const Text('الفلوس جاية منين (إضافة رصيد)'),
-          subtitle: Text(d.sources.isEmpty ? 'لسه مفيش' : d.sources.join('، '),
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-          onTap: () => manageList('الفلوس جاية منين', d.sources, 'مصدر جديد'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.outbox_rounded, color: C.red),
-          title: const Text('أسباب السحب'),
-          subtitle: Text(d.reasons.isEmpty ? 'لسه مفيش' : d.reasons.join('، '),
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-          onTap: () => manageList('أسباب السحب', d.reasons, 'سبب جديد'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.shopping_basket_rounded, color: C.emerald),
-          title: const Text('الأصناف (تفاصيل الصرف)'),
-          subtitle: Text(d.itemNames.isEmpty ? 'لسه مفيش' : d.itemNames.join('، '),
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-          onTap: () => manageList('الأصناف', d.itemNames, 'صنف جديد'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.receipt_long_rounded, color: C.gold),
-          title: const Text('أسماء الفواتير'),
-          subtitle: Text(d.billNames.isEmpty ? 'لسه مفيش' : d.billNames.join('، '),
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: C.muted, fontSize: 12)),
-          onTap: () => manageList('أسماء الفواتير', d.billNames, 'اسم فاتورة جديد'),
-        ),
-        SectionTitle('المزامنة مع ${d.otherName}'),
-        const Text('«تحديث» بياخد آخر نسخة من التليفون التاني من فولدر الاستلام. '
-            '«ابعت نسختي» بتبعت عملياتك وأرصدتك عشان التليفون التاني يقدر يتفرج عليها.',
-            style: TextStyle(color: C.muted, fontSize: 12)),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
-          onPressed: () async {
-            await widget.shell.syncNow();
-            if (mounted) setState(() {});
-          },
-          icon: const Icon(Icons.sync_rounded),
-          label: const Text('تحديث', style: TextStyle(fontWeight: FontWeight.w800)),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 13)),
-          onPressed: widget.shell.sendCopy,
-          icon: const Icon(Icons.ios_share_rounded),
-          label: Text('ابعت نسختي لـ ${d.otherName}', textAlign: TextAlign.center, softWrap: true,
-              style: const TextStyle(fontWeight: FontWeight.w700)),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 13), side: BorderSide(color: C.blue.withValues(alpha: 0.7))),
-          onPressed: () async {
-            await widget.shell.openForm(tToPhone);
-            if (mounted) setState(() {});
-          },
-          icon: const Icon(Icons.send_to_mobile_rounded, color: C.blue),
-          label: Text('حوّل فلوس لـ ${d.otherName}', textAlign: TextAlign.center, softWrap: true,
-              style: const TextStyle(fontWeight: FontWeight.w800)),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
-          onPressed: () async {
-            await widget.shell.receiveTransfer();
-            if (mounted) setState(() {});
-          },
-          icon: const Icon(Icons.install_mobile_rounded, color: C.emerald),
-          label: Text('استلم تحويل من ${d.otherName}', textAlign: TextAlign.center, softWrap: true),
-        ),
-        const SectionTitle('القوايم بين التليفونين'),
-        const Text('ابعت الأسرة والبنود والفواتير والأماكن لتليفون تاني بدل ما تكتبهم من جديد. '
-            'من غير أي فلوس: لا أرصدة ولا عمليات ولا سلف.',
-            style: TextStyle(color: C.muted, fontSize: 12)),
-        const SizedBox(height: 8),
-        FilledButton.tonalIcon(
-          onPressed: () => sendListsFile(context, d),
-          icon: const Icon(Icons.ios_share_rounded),
-          label: const Text('ابعت القوايم لتليفون تاني'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: () async {
-            final changed = await receiveListsFlow(context, d);
-            if (changed) await save();
-          },
-          icon: const Icon(Icons.playlist_add_rounded),
-          label: const Text('استلم القوايم من تليفون تاني'),
-        ),
-        const SectionTitle('التنبيهات'),
-        SwitchListTile(
-          title: const Text('نبّهني بمواعيد الدفع', style: TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: const Text('الفواتير (بتاعتي وبتاعة الأمانات) والأقساط والجمعيات: يوم قبلها بالليل ويومها الصبح • '
-              'المتكرر يوم ميعاده • والميزانية لما تعدّي 80% و100%. ممكن تتأخر شوية (Android بيوفّر البطارية).',
-              style: TextStyle(color: C.muted, fontSize: 12)),
-          value: d.remindersOn,
-          onChanged: (v) async {
-            if (v) {
-              final ok = await Notifier.requestPermission();
-              if (!ok) {
-                if (mounted) toast(context, 'لازم تسمح بالإشعارات للتطبيق من إعدادات الموبايل', bad: true);
-                return;
-              }
-            }
-            d.remindersOn = v;
-            await save();
-            await Notifier.reschedule(d);
-            if (mounted) toast(context, v ? 'اتجدول ${d.reminderPlan(DateTime.now()).length} تنبيه' : 'التنبيهات اتقفلت');
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.install_mobile_rounded, color: C.emerald),
-          title: const Text('التحويلات اللي جاية تدخل فين؟'),
-          subtitle: Text(d.placeById(d.transferInPlaceId) == null ? 'اسألني كل مرة' : d.placeName(d.transferInPlaceId),
-              style: const TextStyle(color: C.muted)),
-          onTap: () async {
-            final r = await showModalBottomSheet<String>(
-              context: context,
-              builder: (c) => SafeArea(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  ListTile(title: const Text('اسألني كل مرة'), onTap: () => Navigator.pop(c, '')),
-                  for (final p in d.activePlaces) ListTile(leading: Icon(placeIcon(p.kind)), title: Text(p.name), onTap: () => Navigator.pop(c, p.id)),
-                ]),
+      body: ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 40), children: [
+        LayoutBuilder(builder: (c, box) {
+          final w = (box.maxWidth - 10) / 2;
+          return Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final x in cards)
+              SizedBox(
+                width: w,
+                child: SettingsCard(
+                  key: ValueKey('settings-card-${x.$1}'),
+                  icon: x.$2,
+                  color: x.$3,
+                  title: x.$4,
+                  summary: x.$5,
+                  onTap: () => _openSection(x.$1, x.$4),
+                ),
               ),
-            );
-            if (r == null) return;
-            d.transferInPlaceId = r;
-            await save();
-          },
-        ),
-        if (d.trIgnored.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.restore_rounded, color: C.muted),
-            title: Text('رجّع التحويلات اللي اتجاهلت (${d.trIgnored.length})'),
-            onTap: () async {
-              d.trIgnored.clear();
-              await save();
-            },
-          ),
-        const ListTile(
-          leading: Icon(Icons.touch_app_rounded, color: C.gold),
-          title: Text('اختصار سريع من أيقونة التطبيق'),
-          subtitle: Text('دوس مطوّل على أيقونة A2R Money: «مصروف» أو «🎤 قول المصروف» — وتقدر تسحب الاختصار على الشاشة الرئيسية.',
-              style: TextStyle(color: C.muted, fontSize: 12)),
-        ),
-        const SectionTitle('التليفون ده'),
-        ListTile(
-          leading: const Icon(Icons.badge_rounded, color: C.emerald),
-          title: const Text('اسم التليفون'),
-          subtitle: Text(d.phoneName, style: const TextStyle(color: C.muted)),
-          onTap: () async {
-            final n = await askText(context, 'اسم التليفون', initial: d.phoneName);
-            if (n == null) return;
-            d.phoneName = n;
-            await save();
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.folder_special_rounded, color: C.gold),
-          title: const Text('فولدر الاستلام (للتحديث)'),
-          subtitle: Text(d.syncFolder.isEmpty ? 'لسه ماتحددش — هيتسأل أول مرة تدوس «تحديث»' : d.syncFolder,
-              style: const TextStyle(color: C.muted, fontSize: 12)),
-          onTap: () async {
-            await widget.shell.chooseSyncFolder();
-            if (mounted) setState(() {});
-          },
-        ),
-        const SectionTitle('إخفاء الأرصدة'),
-        SwitchListTile(
-          secondary: const Icon(Icons.lock_rounded, color: C.gold),
-          title: const Text('إخفاء الأرصدة برقم سري'),
-          subtitle: const Text('الأرصدة تبان «••••••» — دوس على رصيد أي مكان واكتب الرقم السري: المكان ده بس يبان هو وعملياته ويفضل باين لحد ما تقفل البرنامج (أو تدوس عليه تخبّيه)',
-              style: TextStyle(color: C.muted, fontSize: 12)),
-          value: d.hasPin,
-          onChanged: togglePin,
-        ),
-        if (d.hasPin) ...[
-          ListTile(
-            leading: const Icon(Icons.password_rounded, color: C.emerald),
-            title: const Text('غيّر الرقم السري'),
-            onTap: changePin,
-          ),
-          ListTile(
-            leading: const Icon(Icons.help_outline_rounded, color: C.muted),
-            title: const Text('نسيت الرقم السري؟'),
-            onTap: forgotPin,
-          ),
-        ],
-        const SectionTitle('النسخ الاحتياطي'),
-        const Text('نسخة تلقائية كل يوم في «A2R Money/Backups» (آخر ١٤ يوم).', style: TextStyle(color: C.muted, fontSize: 12)),
-        const SizedBox(height: 8),
-        FilledButton.tonalIcon(onPressed: backupNow, icon: const Icon(Icons.save_rounded), label: const Text('اعمل نسخة دلوقتي')),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(onPressed: restore, icon: const Icon(Icons.restore_rounded), label: const Text('رجّع نسخة')),
+          ]);
+        }),
         const SizedBox(height: 24),
         const Center(child: BrandHeader(small: true)),
         const SizedBox(height: 4),
-        const Center(child: Text('الإصدار $kAppVersion', style: TextStyle(color: C.muted, fontSize: 12))),
+        Center(child: Text('الإصدار $kAppVersion', style: TextStyle(color: C.muted, fontSize: 12))),
         Center(
           child: TextButton.icon(
             onPressed: () => updManualCheck(context),
@@ -10963,6 +12226,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 }
+
+/// v23: كارت في شبكة الإعدادات
+class SettingsCard extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title, summary;
+  final VoidCallback onTap;
+  const SettingsCard({super.key, required this.icon, required this.color, required this.title, required this.summary, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: C.card,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 112),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: C.line)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: color.withValues(alpha: 0.16)),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(height: 8),
+            Text(title,
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: C.text)),
+            const SizedBox(height: 2),
+            Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: C.muted, fontSize: 12)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// v23: صفحة قسم من الإعدادات — بتتبني من نفس عناصر القسم وبتتحدث مع أي تغيير
+class SettingsSectionPage extends StatelessWidget {
+  final String title;
+  final ValueNotifier<int> tick;
+  final List<Widget> Function() items;
+  const SettingsSectionPage({super.key, required this.title, required this.tick, required this.items});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: ValueListenableBuilder<int>(
+        valueListenable: tick,
+        builder: (c, _, __) => ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: items()),
+      ),
+    );
+  }
+}
+
+const List<List<String>> kThemeOptions = [
+  ['dark', 'غامق'],
+  ['light', 'فاتح'],
+  ['system', 'حسب الموبايل'],
+];
+
+String themeLabel(String v) => kThemeOptions.firstWhere((o) => o[0] == v, orElse: () => kThemeOptions.first)[1];
 
 /// قايمة اختيارات (بنود / مصادر الفلوس / أسباب السحب / أسماء الفواتير): إضافة، تعديل، مسح، ترتيب — من غير تكرار
 class ChoicesScreen extends StatefulWidget {
@@ -10986,8 +12313,7 @@ class ChoicesScreen extends StatefulWidget {
 class _ChoicesScreenState extends State<ChoicesScreen> {
   List<String> get list => widget.list;
 
-  bool _taken(String n, {String? except}) =>
-      list.any((x) => x != except && sameLabel(x, n));
+  bool _taken(String n, {String? except}) => list.any((x) => x != except && sameLabel(x, n));
 
   @override
   Widget build(BuildContext context) {
@@ -11006,7 +12332,7 @@ class _ChoicesScreenState extends State<ChoicesScreen> {
         child: const Icon(Icons.add_rounded),
       ),
       body: list.isEmpty
-          ? const Center(
+          ? Center(
               child: Padding(
               padding: EdgeInsets.all(24),
               child: Text('لسه مفيش — أول ما تكتب حاجة جديدة في التسجيل هتتحفظ هنا لوحدها',
