@@ -176,6 +176,8 @@ jobs:
           open('android/app/src/main/res/xml/upd_file_paths.xml', 'w', encoding='utf-8').write(
               '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n'
               '    <external-cache-path name="upd_ext_cache" path="." />\n'
+              '    <external-files-path name="upd_ext_files" path="Download/updates/" />\n'
+              '    <files-path name="upd_files" path="updates/" />\n'
               '    <cache-path name="upd_cache" path="." />\n</paths>\n')
           g = 'android/app/build.gradle.kts'
           s = open(g, encoding='utf-8').read()
@@ -193,6 +195,7 @@ jobs:
           import android.content.Intent
           import android.net.Uri
           import android.os.Build
+          import android.os.Environment
           import androidx.core.content.FileProvider
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
@@ -205,7 +208,11 @@ jobs:
                   MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "a2r/update").setMethodCallHandler { call, result ->
                       when (call.method) {
                           "updCacheDir" -> {
-                              val d = externalCacheDir ?: cacheDir
+                              // فولدر خارجي ظاهر للتطبيق (Android/data/<pkg>/files/Download/updates):
+                              // ملف التحديث يفضل موجود بعد الخروج علشان التثبيت/الاستكمال.
+                              val base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                              val d = File(base, "updates")
+                              d.mkdirs()
                               result.success(d.absolutePath)
                           }
                           "updCanInstall" -> {
