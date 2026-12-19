@@ -1784,13 +1784,29 @@ class MoneyData {
       return words.every(h.contains);
     }
 
+    // بحث بالتصنيف نفسه: «شغل»/«الشغل»/«بيت»/«البيت»/«شخصي»/«الشخصي»
+    // يجمع كل عمليات التصنيف ده بمبلغ العملية كلها
+    String? groupQuery;
+    for (final g in kGroups) {
+      final ng = normalizeAr(g);
+      if (nq == ng || nq == 'ال$ng') groupQuery = g;
+    }
+
     final out = <Txn>[];
     final matched = <String, List<TxnItem>>{};
     var total = 0, withAmt = 0, noAmt = 0;
     for (final t in txns) {
       if (month != null && !inMonth(t.date, month)) continue;
+      if (groupQuery != null) {
+        if (t.group != groupQuery || !t.isSpend) continue;
+        out.add(t);
+        matched[t.id] = const [];
+        total += t.amount;
+        withAmt++;
+        continue;
+      }
       final its = t.items.where((e) => hit(e.name)).toList();
-      final other = hit(t.note) || hit(t.category);
+      final other = hit(t.note) || hit(t.category) || hit(t.group);
       if (its.isEmpty && !other) continue;
       out.add(t);
       matched[t.id] = its;
