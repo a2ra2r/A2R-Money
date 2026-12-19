@@ -1771,7 +1771,10 @@ class MoneyData {
   }
 
   /// بحث بالاسم في الأصناف والملاحظات والبنود. [month] = null ← كل الشهور.
-  /// الإجمالي = مجموع مبالغ الأصناف المطابقة بس. اللي من غير مبلغ بيتعدّ لوحده.
+  /// الإجمالي = مبالغ الأصناف المطابقة، ولو الصنف من غير سعر لوحده
+  /// بيتحسب من باقي العملية (المبلغ الكلي − أسعار باقي الأصناف)
+  /// لما الباقي كله يبقى بتاع الأصناف المطابقة اللي من غير سعر.
+  /// ولو المطابقة في الملاحظة/البند ومفيش صنف مطابق، مبلغ العملية كلها بيتحسب.
   ItemSearch searchByName(String q, {String? month}) {
     final nq = normalizeAr(cleanLabel(q));
     if (nq.isEmpty) return const ItemSearch([], 0, 0, 0, {});
@@ -1792,16 +1795,34 @@ class MoneyData {
       out.add(t);
       matched[t.id] = its;
       if (its.isNotEmpty) {
+        var priced = 0;
+        var unpricedMatched = 0;
         for (final e in its) {
           if (e.amount != null) {
-            total += e.amount!;
+            priced += e.amount!;
             withAmt++;
           } else {
-            noAmt++;
+            unpricedMatched++;
           }
         }
-      } else if (t.isSpend) {
-        noAmt++;
+        total += priced;
+        if (unpricedMatched > 0) {
+          // الصنف من غير سعر: سعره هو باقي العملية لو الباقي كله
+          // بتاع الأصناف المطابقة (مفيش صنف تاني من غير سعر برّه البحث)
+          final unpricedAll = t.items.where((e) => e.amount == null).length;
+          final rest = t.amount - t.itemsSum;
+          if (unpricedAll == unpricedMatched && rest > 0) {
+            total += rest;
+            withAmt += unpricedMatched;
+          } else {
+            noAmt += unpricedMatched;
+          }
+        }
+      } else if (other && t.isSpend) {
+        // الاسم مكتوب في الملاحظات/البند مش كصنف بسعر:
+        // مبلغ العملية كلها هو سعر اللي اتبحث عنه
+        total += t.amount;
+        withAmt++;
       }
     }
     out.sort((a, b) {
