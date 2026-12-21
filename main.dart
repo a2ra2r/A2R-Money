@@ -3855,8 +3855,21 @@ Map<String, dynamic> backupPayload(MoneyData d) => {
       'installId': currentInstallId,
     };
 
+Future<void> _backupChain = Future<void>.value();
+Future<T> serialBackup<T>(Future<T> Function() job) {
+  final c = Completer<T>();
+  _backupChain = _backupChain.then((_) async {
+    try { c.complete(await job()); } catch (e, st) { c.completeError(e, st); }
+  });
+  return c.future;
+}
+
 /// نسخة تلقائية لكل يوم (بتتحدث طول اليوم)، وبنحتفظ بآخر ١٤ يوم
-Future<File?> writeAutoBackup(MoneyData d) async {
+/// بتتكتب فورًا مع كل إضافة أو تغيير (من غير تأجيل)، وبالترتيب.
+Future<File?> writeAutoBackup(MoneyData d) =>
+    serialBackup(() => _writeAutoBackupNow(d));
+
+Future<File?> _writeAutoBackupNow(MoneyData d) async {
   try {
     if (!await hasSharedStorageAccess()) return null;
     final dir = await getAppFolder(requestPermissions: false);
@@ -7651,6 +7664,7 @@ class _RootScreenState extends State<RootScreen> {
     if (data == null || data!.role.isEmpty) {
       return SetupScreen(onDone: (d) async {
         await Store.save(d);
+        await writeAutoBackup(d);
         setState(() => data = d);
       });
     }
@@ -7658,6 +7672,7 @@ class _RootScreenState extends State<RootScreen> {
         data: data!,
         onReplace: (d) async {
           await Store.save(d);
+          await writeAutoBackup(d);
           setState(() => data = d);
         });
   }
@@ -7798,7 +7813,7 @@ class _SetupScreenState extends State<SetupScreen> {
               ),
           const SizedBox(height: 16),
           Text(
-              'التطبيق بيحفظ نسخة تلقائي كل يوم في فولدر «A2R Money/Backups» (آخر ١٤ يوم). '
+              'التطبيق بيحفظ نسخة تلقائي مع كل إضافة أو تغيير في فولدر «A2R Money/Backups» (آخر ١٤ يوم). '
               'لما تمسح التطبيق وتنزله تاني دوس «رجّعها».',
               style: TextStyle(color: C.muted, fontSize: 12)),
         ]),
@@ -8055,7 +8070,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final d = own;
     await Store.save(d);
     _backupTimer?.cancel();
-    _backupTimer = Timer(const Duration(seconds: 4), () => writeAutoBackup(d));
+    // نسخة احتياطية أوتوماتيك فورًا مجرد الإضافة أو التغيير
+    await writeAutoBackup(d);
     if (d.remindersOn) Notifier.scheduleSoon(d);
     if (missedDays.isNotEmpty) _recomputeMissed();
     if (mounted) setState(() {});
@@ -8066,6 +8082,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final hits = own.budgetCrossings(mk);
     if (hits.isEmpty) return;
     await Store.save(own);
+    await writeAutoBackup(own);
     for (final b in hits) {
       final msg = b.level >= 100
           ? 'ميزانية «${b.key}» خلصت: اتصرف ${egp(b.spent)} من ${egp(b.limit)}'
@@ -12171,7 +12188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       case 'backup':
         return [
           const SectionTitle('النسخ الاحتياطي'),
-          Text('نسخة تلقائية كل يوم في «A2R Money/Backups» (آخر ١٤ يوم).', style: TextStyle(color: C.muted, fontSize: 12)),
+          Text('نسخة تلقائية مع كل إضافة أو تغيير في «A2R Money/Backups» (آخر ١٤ يوم).', style: TextStyle(color: C.muted, fontSize: 12)),
           const SizedBox(height: 8),
           FilledButton.tonalIcon(onPressed: backupNow, icon: const Icon(Icons.save_rounded), label: const Text('اعمل نسخة دلوقتي')),
           const SizedBox(height: 8),
@@ -12217,7 +12234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ('phone', Icons.phone_android_rounded, C.emerald, 'التليفون ده', d.phoneName),
       ('theme', Icons.palette_rounded, C.gold, 'المظهر', themeLabel(themeModePref.value)),
       ('pin', Icons.lock_rounded, C.gold, 'إخفاء الأرصدة', d.hasPin ? 'برقم سري' : 'مقفول'),
-      ('backup', Icons.backup_rounded, C.emerald, 'النسخ الاحتياطي', 'تلقائي كل يوم'),
+      ('backup', Icons.backup_rounded, C.emerald, 'النسخ الاحتياطي', 'تلقائي مع كل تغيير'),
     ];
   }
 
