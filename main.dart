@@ -1735,11 +1735,53 @@ class MoneyData {
   }
 
   /// v6: المصروفات اللي سجّلتها للتليفون ده ولسه ماوصلتش ← بتظهر في الفرجة وبتأثر على رصيده (معاينة)
+  /// وكمان التحويلات اللي حوّلتها له ولسه ما اتسجلتش عنده ← بتزود رصيده في الفرجة
+  /// كمعاينة بس، ولما توصله وتتسجل عنده (نفس رقم التحويل) المعاينة بتتشال لوحدها
+  /// فمفيش تكرار. التحويلات القديمة (قبل الشهر اللي فات) ما بتتعاينش.
   void _addPending(MoneyData pd, String pid) {
     final have = {for (final t in pd.txns) t.id};
     for (final t in pendingFor(pid)) {
       if (have.contains(t.id)) continue;
       pd.txns.add(t);
+    }
+    final received = {
+      for (final t in pd.txns)
+        if ((t.type == tFromPhone || t.type == tAdd) && t.refId.isNotEmpty) t.refId
+    };
+    final from = isoDate(monthFirst(addMonths(monthKeyOf(DateTime.now()), -1)));
+    Place? target;
+    for (final p in pd.activePlaces) {
+      if (p.kind == kPlaceCash) {
+        target = p;
+        break;
+      }
+    }
+    target ??= pd.activePlaces.isNotEmpty ? pd.activePlaces.first : (pd.places.isNotEmpty ? pd.places.first : null);
+    if (target == null) return;
+    for (final t in txns) {
+      if (t.type != tToPhone || t.amount <= 0) continue;
+      if (t.date.compareTo(from) < 0) continue;
+      if (received.contains(t.id) || have.contains(t.id)) continue;
+      // لو المستلم سجّلها بإيده «إضافة رصيد» من التليفون التاني بنفس المبلغ في يوم قريب، ما نعاينهاش تاني
+      final manual = pd.txns.any((x) =>
+          x.type == tAdd &&
+          x.refId.isEmpty &&
+          x.amount == t.amount &&
+          isPhoneSource(x.note) &&
+          (parseIso(x.date).difference(parseIso(t.date)).inHours / 24).round().abs() <= 3);
+      if (manual) continue;
+      pd.txns.add(Txn(
+        id: 'pending-${t.id}',
+        type: tFromPhone,
+        amount: t.amount,
+        date: t.date,
+        placeId: target.id,
+        note: t.note,
+        refId: t.id,
+        createdAt: t.createdAt,
+        authorId: phoneId,
+        authorName: badgeName,
+      )..pending = true);
     }
   }
 
