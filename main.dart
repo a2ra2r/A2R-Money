@@ -1737,7 +1737,9 @@ class MoneyData {
   /// v6: المصروفات اللي سجّلتها للتليفون ده ولسه ماوصلتش ← بتظهر في الفرجة وبتأثر على رصيده (معاينة)
   /// وكمان التحويلات اللي حوّلتها له ولسه ما اتسجلتش عنده ← بتزود رصيده في الفرجة
   /// كمعاينة بس، ولما توصله وتتسجل عنده (نفس رقم التحويل) المعاينة بتتشال لوحدها
-  /// فمفيش تكرار. التحويلات القديمة (قبل الشهر اللي فات) ما بتتعاينش.
+  /// فمفيش تكرار. والمعاينة على قد الفرق بين اللي حوّلته واللي اتسجل عنده فعلاً
+  /// في نفس الفترة بس، فالتحويلات اللي دخلت رصيده واتصرفت ما بتتضافش تاني.
+  /// التحويلات القديمة (قبل الشهر اللي فات) ما بتتعاينش.
   void _addPending(MoneyData pd, String pid) {
     final have = {for (final t in pd.txns) t.id};
     for (final t in pendingFor(pid)) {
@@ -1758,18 +1760,37 @@ class MoneyData {
     }
     target ??= pd.activePlaces.isNotEmpty ? pd.activePlaces.first : (pd.places.isNotEmpty ? pd.places.first : null);
     if (target == null) return;
+    // اللي اتسجل عند المستلم فعلاً في نفس الفترة (استلام أو إضافة رصيد بأي مصدر،
+    // حتى لو سجّل كذا تحويل مرة واحدة بمبلغ إجمالي) بيقلل المعاينة، فالفرجة تبين
+    // الباقي الحقيقي عنده زائد اللي لسه ما اتسجلش بس، من غير ما نعيد تحويلات
+    // قديمة دخلت رصيده أصلاً واتصرفت.
+    var sentTotal = 0;
     for (final t in txns) {
-      if (t.type != tToPhone || t.amount <= 0) continue;
-      if (t.date.compareTo(from) < 0) continue;
-      if (received.contains(t.id) || have.contains(t.id)) continue;
-      // لو المستلم سجّلها بإيده «إضافة رصيد» من التليفون التاني بنفس المبلغ في يوم قريب، ما نعاينهاش تاني
-      final manual = pd.txns.any((x) =>
-          x.type == tAdd &&
-          x.refId.isEmpty &&
-          x.amount == t.amount &&
-          isPhoneSource(x.note) &&
-          (parseIso(x.date).difference(parseIso(t.date)).inHours / 24).round().abs() <= 3);
-      if (manual) continue;
+      if (t.type == tToPhone && t.amount > 0 && t.date.compareTo(from) >= 0) sentTotal += t.amount;
+    }
+    var gotTotal = 0;
+    for (final x in pd.txns) {
+      if ((x.type == tFromPhone || x.type == tAdd) && x.amount > 0 && x.date.compareTo(from) >= 0) {
+        gotTotal += x.amount;
+      }
+    }
+    var previewLeft = sentTotal - gotTotal;
+    if (previewLeft <= 0) return;
+    final candidates = txns
+        .where((t) =>
+            t.type == tToPhone &&
+            t.amount > 0 &&
+            t.date.compareTo(from) >= 0 &&
+            !received.contains(t.id) &&
+            !have.contains(t.id))
+        .toList()
+      ..sort((a, b) {
+        final c = b.date.compareTo(a.date);
+        return c != 0 ? c : b.createdAt.compareTo(a.createdAt);
+      });
+    for (final t in candidates) {
+      if (t.amount > previewLeft) continue;
+      previewLeft -= t.amount;
       pd.txns.add(Txn(
         id: 'pending-${t.id}',
         type: tFromPhone,
