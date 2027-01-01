@@ -282,6 +282,63 @@ List<(String, int)> noteLines(String raw) {
   return out;
 }
 
+
+/// أصناف الملاحظات للبحث: كل صنف باسمه ومبلغه لو مكتوب جنبه.
+/// بيقرا الصيغ اللي بتتكتب فعلًا: كل نوع في سطر («٤٠٠فراخ» / «فراخ 400»)،
+/// وكذا نوع بمبالغهم ورا بعض في سطر واحد («400 فراخ 145 سمك» أو
+/// «فراخ 400 سمك 145»)، والأرقام العربية. النوع من غير مبلغ مبلغه null.
+/// للبحث بس — مش بيغيّر أي بيانات متسجلة.
+List<(String, int?)> noteEntries(String raw) {
+  final out = <(String, int?)>[];
+  final numRx = RegExp(r'[0-9٠-٩۰-۹]+(?:[.,٫][0-9٠-٩۰-۹]+)?');
+  String cleanName(String x) => cleanLabel(x
+      .replaceAll(RegExp(r'[-:=•·،;؛|+]'), ' ')
+      .replaceAll(RegExp(r'(^|\s)(جنيه|جنية|ج)(?=\s|$)'), ' '));
+  void add(String name, int? amount) {
+    final n = cleanName(name);
+    if (n.isEmpty) return;
+    out.add((n, amount));
+  }
+
+  for (final line in raw.split(RegExp(r'[\n\r]+'))) {
+    for (final seg0 in line.split(RegExp(r'[•·،;؛|]'))) {
+      final seg = seg0.trim();
+      if (seg.isEmpty) continue;
+      final nums = numRx.allMatches(seg).toList();
+      if (nums.isEmpty) {
+        add(seg, null);
+        continue;
+      }
+      if (nums.length == 1) {
+        final m = nums.single;
+        add(seg.substring(0, m.start) + ' ' + seg.substring(m.end), parseMoney(m.group(0)!));
+        continue;
+      }
+      final startsNum = nums.first.start == 0;
+      final tail = cleanName(seg.substring(nums.last.end));
+      if (startsNum && tail.isEmpty && nums.length == 2) {
+        // «2 كيلو طماطم 30»: الرقم الأول كمية والمبلغ هو اللي في الآخر
+        add(seg.substring(nums.first.end, nums.last.start), parseMoney(nums.last.group(0)!));
+      } else if (startsNum) {
+        // «400 فراخ 145 سمك»: المبلغ قبل الاسم
+        for (var i = 0; i < nums.length; i++) {
+          final end = i + 1 < nums.length ? nums[i + 1].start : seg.length;
+          add(seg.substring(nums[i].end, end), parseMoney(nums[i].group(0)!));
+        }
+      } else {
+        // «فراخ 400 سمك 145»: الاسم قبل المبلغ
+        var from = 0;
+        for (final m in nums) {
+          add(seg.substring(from, m.start), parseMoney(m.group(0)!));
+          from = m.end;
+        }
+        if (tail.isNotEmpty) add(tail, null);
+      }
+    }
+  }
+  return out;
+}
+
 int? parseMoney(String raw) {
   var s = raw.trim();
   const ar = '٠١٢٣٤٥٦٧٨٩';
@@ -1837,7 +1894,8 @@ class MoneyData {
   /// الإجمالي = مبالغ الأصناف المطابقة، ولو الصنف من غير سعر لوحده
   /// بيتحسب من باقي العملية (المبلغ الكلي − أسعار باقي الأصناف)
   /// لما الباقي كله يبقى بتاع الأصناف المطابقة اللي من غير سعر.
-  /// ولو المطابقة في الملاحظة/البند ومفيش صنف مطابق، مبلغ العملية كلها بيتحسب.
+  /// ولو المطابقة في الملاحظة بيتحسب مبلغ النوع المكتوب جنبه بس،
+  /// ولو المطابقة في البند/التصنيف بيتحسب مبلغ العملية كلها.
   ItemSearch searchByName(String q, {String? month}) {
     final nq = normalizeAr(cleanLabel(q));
     if (nq.isEmpty) return const ItemSearch([], 0, 0, 0, {});
@@ -1869,39 +1927,75 @@ class MoneyData {
         continue;
       }
       final its = t.items.where((e) => hit(e.name)).toList();
-      final other = hit(t.note) || hit(t.category) || hit(t.group);
-      if (its.isEmpty && !other) continue;
+      final catHit = hit(t.category) || hit(t.group);
+      final noteHits = noteEntries(t.note).where((e) => hit(e.$1)).toList();
+      final noteTextHit = hit(t.note);
+      if (its.isEmpty && !catHit && noteHits.isEmpty && !noteTextHit) continue;
       out.add(t);
-      matched[t.id] = its;
-      if (its.isNotEmpty) {
-        var priced = 0;
-        var unpricedMatched = 0;
-        for (final e in its) {
-          if (e.amount != null) {
-            priced += e.amount!;
-            withAmt++;
-          } else {
-            unpricedMatched++;
-          }
-        }
-        total += priced;
-        if (unpricedMatched > 0) {
-          // الصنف من غير سعر: سعره هو باقي العملية لو الباقي كله
-          // بتاع الأصناف المطابقة (مفيش صنف تاني من غير سعر برّه البحث)
-          final unpricedAll = t.items.where((e) => e.amount == null).length;
-          final rest = t.amount - t.itemsSum;
-          if (unpricedAll == unpricedMatched && rest > 0) {
-            total += rest;
-            withAmt += unpricedMatched;
-          } else {
-            noAmt += unpricedMatched;
-          }
-        }
-      } else if (other && t.isSpend) {
-        // الاسم مكتوب في الملاحظات/البند مش كصنف بسعر:
-        // مبلغ العملية كلها هو سعر اللي اتبحث عنه
+      if (catHit && t.isSpend) {
+        // المطابقة في البند/التصنيف نفسه: مبلغ العملية كلها هو المقصود
+        matched[t.id] = const [];
         total += t.amount;
         withAmt++;
+        continue;
+      }
+      // الأصناف المطابقة + أصناف الملاحظات المطابقة، من غير عد مزدوج
+      // لو النوع متسجل في الأصناف وفي الملاحظة مع بعض.
+      final hits = <TxnItem>[...its];
+      final countedKeys = <String, int>{};
+      String keyOf(String name, int? amount) => '${normalizeAr(name)}|${amount ?? ''}';
+      var priced = 0;
+      var unpricedMatched = 0;
+      for (final e in its) {
+        if (e.amount != null) {
+          priced += e.amount!;
+          withAmt++;
+          countedKeys[keyOf(e.name, e.amount)] = (countedKeys[keyOf(e.name, e.amount)] ?? 0) + 1;
+        } else {
+          unpricedMatched++;
+        }
+      }
+      final notePricedNames = <String>[];
+      for (final e in noteHits) {
+        if (!t.isSpend) break;
+        if (e.$2 != null) {
+          final k = keyOf(e.$1, e.$2);
+          if ((countedKeys[k] ?? 0) > 0) {
+            countedKeys[k] = countedKeys[k]! - 1;
+            continue; // متسجل كصنف بنفس الاسم والمبلغ: اتحسب خلاص
+          }
+          priced += e.$2!;
+          withAmt++;
+          notePricedNames.add(normalizeAr(e.$1));
+          hits.add(TxnItem(name: e.$1, amount: e.$2));
+        } else if (!its.any((x) => normalizeAr(x.name) == normalizeAr(e.$1))) {
+          noAmt++;
+          hits.add(TxnItem(name: e.$1));
+        }
+      }
+      matched[t.id] = hits;
+      total += priced;
+      // صنف من غير سعر واتحسب سعره من الملاحظة: ما يتحسبش تاني
+      unpricedMatched = its
+          .where((e) =>
+              e.amount == null &&
+              !notePricedNames.any((n) => n == normalizeAr(e.name) || n.contains(normalizeAr(e.name)) || normalizeAr(e.name).contains(n)))
+          .length;
+      if (unpricedMatched > 0) {
+        // الصنف من غير سعر: سعره هو باقي العملية لو الباقي كله
+        // بتاع الأصناف المطابقة (مفيش صنف تاني من غير سعر برّه البحث)
+        final unpricedAll = t.items.where((e) => e.amount == null).length;
+        final rest = t.amount - t.itemsSum;
+        if (unpricedAll == unpricedMatched && rest > 0) {
+          total += rest;
+          withAmt += unpricedMatched;
+        } else {
+          noAmt += unpricedMatched;
+        }
+      } else if (its.isEmpty && noteHits.isEmpty && noteTextHit && t.isSpend) {
+        // الاسم مذكور في الملاحظة من غير مبلغ جنبه: مرة من غير مبلغ،
+        // مش مبلغ العملية كلها
+        noAmt++;
       }
     }
     out.sort((a, b) {
